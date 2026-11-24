@@ -119,7 +119,7 @@ TOOLS = [
         ])}, ['id','change']),
         action('preferences', 'read', 'Read workspace preferences'),
         action('configure', 'control', 'Change workspace preferences', {'patch': dict(type='object', additionalProperties=False, properties={
-            'notes_seconds': dict(enum=[0,30,60,120,300]), 'sidebar_width': dict(type='integer',minimum=150,maximum=400), 'transcript_percent': dict(type='integer',minimum=20,maximum=80), 'chat_width': dict(type='integer',minimum=280,maximum=700),
+            'notes_seconds': dict(enum=[0,30,60,120,300]), 'notes_length': dict(enum=['brief','standard','extended','balanced','detailed'],description='Summary detail guidance. Standard and Extended are returned as balanced and detailed for compatibility. No fixed output length.'), 'sidebar_width': dict(type='integer',minimum=150,maximum=400), 'transcript_percent': dict(type='integer',minimum=20,maximum=80), 'chat_width': dict(type='integer',minimum=280,maximum=700),
             **{k:BOOL for k in ['sidebar_visible','transcript_visible','notes_visible','chat_visible','pin_transcript']}, 'collapsed_notes': dict(type='array',maxItems=500,items=string(500))})}, ['patch']),
         action('set', 'control', 'Change workspace view', {'query': string(500), 'trash': BOOL, 'panel': dict(enum=['none','calendar','settings','chat','view','speakers','share','details','notes','trim','redact','transcript']), 'turn_id': string(160,1)}),
     ]),

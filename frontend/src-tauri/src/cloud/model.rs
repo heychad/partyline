@@ -75,6 +75,8 @@ pub struct Meeting {
     pub notes_draft: String,
     #[serde(default)]
     pub notes_status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_progress: Option<String>,
     #[serde(default)]
     pub notes_error: Option<String>,
     #[serde(default)]
@@ -121,6 +123,7 @@ impl Meeting {
             notes: String::new(),
             notes_draft: String::new(),
             notes_status: "waiting".into(),
+            notes_progress: None,
             notes_error: None,
             connection: BTreeMap::new(),
             errors: Vec::new(),
@@ -336,14 +339,35 @@ mod tests {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotesLength {
+    Brief,
+    #[default]
+    #[serde(alias = "standard")]
+    Balanced,
+    #[serde(alias = "extended")]
+    Detailed,
+}
+
+impl NotesLength {
+    pub(crate) fn instructions(self) -> &'static str {
+        match self {
+            Self::Brief => "Brief: give the main takeaway, consequential decisions, commitments, and urgent open questions. Group related outcomes. A simple check-in may need only a sentence or two.",
+            Self::Balanced => "Standard: cover each substantive topic, why it mattered, key decisions, commitments, and open questions. Include just enough context to pick up the work.",
+            Self::Detailed => "Extended: make the session useful to revisit or teach. Also retain substantive examples, reasoning, alternatives, tradeoffs, and procedures where discussed. Organize long workshops by topic with timestamp references.",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default,deny_unknown_fields)]
 pub struct WorkspacePreferences {
-    pub notes_seconds:u64,pub sidebar_width:u32,pub transcript_percent:u32,pub chat_width:u32,
+    pub notes_seconds:u64,pub notes_length:NotesLength,pub sidebar_width:u32,pub transcript_percent:u32,pub chat_width:u32,
     pub sidebar_visible:bool,pub transcript_visible:bool,pub notes_visible:bool,pub chat_visible:bool,pub pin_transcript:bool,
     pub collapsed_notes:Vec<String>,
 }
-impl Default for WorkspacePreferences {fn default()->Self{Self{notes_seconds:120,sidebar_width:225,transcript_percent:50,chat_width:360,sidebar_visible:true,transcript_visible:true,notes_visible:true,chat_visible:false,pin_transcript:true,collapsed_notes:vec![]}}}
+impl Default for WorkspacePreferences {fn default()->Self{Self{notes_seconds:120,notes_length:NotesLength::default(),sidebar_width:225,transcript_percent:50,chat_width:360,sidebar_visible:true,transcript_visible:true,notes_visible:true,chat_visible:false,pin_transcript:true,collapsed_notes:vec![]}}}
 impl WorkspacePreferences {
     pub fn validate(&self)->Result<(),String>{
         if ![0,30,60,120,300].contains(&self.notes_seconds) || !(150..=400).contains(&self.sidebar_width) || !(20..=80).contains(&self.transcript_percent) || !(280..=700).contains(&self.chat_width) || self.collapsed_notes.len()>500 || self.collapsed_notes.iter().any(|s|s.len()>500) {return Err("Choose valid panel sizes and a supported notes refresh interval.".into());}Ok(())

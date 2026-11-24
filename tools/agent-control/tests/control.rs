@@ -439,6 +439,9 @@ async fn recovery_merging_and_preferences_require_control_and_validate_inputs() 
  assert!(service.execute(request("workspace",json!({"action":"configure","patch":{"notes_seconds":3}}))).await.is_err());
  assert!(service.execute(request("recovery",json!({"action":"start","id":id,"channel":"invalid","expected_version":0}))).await.is_err());
  assert!(service.execute(request("workspace",json!({"action":"configure","patch":{"notes_seconds":120,"sidebar_visible":false}}))).await.is_ok());
+ for style in ["brief","standard","extended","balanced","detailed"] {
+  assert!(service.execute(request("workspace",json!({"action":"configure","patch":{"notes_length":style}}))).await.is_ok());
+ }
  *backend.response.lock().unwrap()=Some(Err("Recovery is already running.".into()));
  assert!(service.execute(request("recovery",json!({"action":"start","id":id,"channel":"me","expected_version":0}))).await.is_err());
  assert_eq!(service.activity().last().unwrap().outcome,"failed");

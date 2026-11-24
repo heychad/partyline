@@ -366,7 +366,7 @@ impl Backend for Native {
             ("partyline_notes", "get") => {
                 let m = crate::cloud::cloud_get(self.app.clone(), id).await?;
                 Ok(
-                    json!({"meeting_id":m.id,"notes":m.notes,"draft":m.notes_draft,"status":m.notes_status,
+                    json!({"meeting_id":m.id,"notes":m.notes,"draft":m.notes_draft,"status":m.notes_status,"progress":m.notes_progress,
                     "error":m.notes_error,"revision":m.revision,"notes_revision":m.notes_revision,
                     "stale":m.notes_revision < m.revision,"meeting_status":m.status}),
                 )

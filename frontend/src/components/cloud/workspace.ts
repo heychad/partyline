@@ -1,5 +1,12 @@
-export type Preferences={notes_seconds:number;sidebar_width:number;transcript_percent:number;chat_width:number;sidebar_visible:boolean;transcript_visible:boolean;notes_visible:boolean;chat_visible:boolean;pin_transcript:boolean;collapsed_notes:string[]};
-export const defaults:Preferences={notes_seconds:120,sidebar_width:225,transcript_percent:50,chat_width:360,sidebar_visible:true,transcript_visible:true,notes_visible:true,chat_visible:false,pin_transcript:true,collapsed_notes:[]};
+export const notesLengths = ['brief', 'balanced', 'detailed'] as const;
+export type NotesLength = typeof notesLengths[number];
+export const notesStyles = {
+  brief: {label: 'Brief', detail: 'Takeaways, decisions, and commitments.'},
+  balanced: {label: 'Standard', detail: 'Each topic, its rationale, and open questions.'},
+  detailed: {label: 'Extended', detail: 'Also keep examples, tradeoffs, and steps worth revisiting.'},
+} as const;
+export type Preferences={notes_seconds:number;notes_length:NotesLength;sidebar_width:number;transcript_percent:number;chat_width:number;sidebar_visible:boolean;transcript_visible:boolean;notes_visible:boolean;chat_visible:boolean;pin_transcript:boolean;collapsed_notes:string[]};
+export const defaults:Preferences={notes_seconds:120,notes_length:"balanced",sidebar_width:225,transcript_percent:50,chat_width:360,sidebar_visible:true,transcript_visible:true,notes_visible:true,chat_visible:false,pin_transcript:true,collapsed_notes:[]};
 export const refreshRates=[30,60,120,300,0];
 export function resized(value:number,delta:number,min:number,max:number){return Math.min(max,Math.max(min,Math.round(value+delta)));}
 export type OutlineSection={id:string;title:string;body:string;children:OutlineSection[];depth:number};

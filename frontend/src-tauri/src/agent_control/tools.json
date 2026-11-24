@@ -1625,6 +1625,16 @@
                     300
                   ]
                 },
+                "notes_length": {
+                  "enum": [
+                    "brief",
+                    "standard",
+                    "extended",
+                    "balanced",
+                    "detailed"
+                  ],
+                  "description": "Summary detail guidance. Standard and Extended are returned as balanced and detailed for compatibility. No fixed output length."
+                },
                 "sidebar_width": {
                   "type": "integer",
                   "minimum": 150,

@@ -126,6 +126,10 @@ fn recovery_changes_only_selected_channel_and_rejects_invalid_results() {
 fn preference_updates_validate_and_preserve_unrelated_settings() {
  use lib::model::WorkspacePreferences;
  let p=WorkspacePreferences::default();assert_eq!(p.notes_seconds,120);
+ for (alias,stored) in [("standard","balanced"),("extended","detailed"),("brief","brief")] {
+  let canonical=p.patched(serde_json::json!({"notes_length":alias})).unwrap();
+  assert_eq!(serde_json::to_value(canonical).unwrap()["notes_length"],stored);
+ }
  let p=p.patched(serde_json::json!({"notes_seconds":0,"sidebar_width":350,"sidebar_visible":false})).unwrap();assert_eq!(p.notes_seconds,0);assert!(!p.sidebar_visible);assert!(p.notes_visible);
  for patch in [serde_json::json!({"notes_seconds":1}),serde_json::json!({"transcript_percent":100}),serde_json::json!({"chat_width":100}),serde_json::json!({"api_key":"no"})] {assert!(p.patched(patch).is_err());}
  let copy:WorkspacePreferences=serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();assert_eq!(copy.sidebar_width,350);
@@ -216,4 +220,19 @@ fn visible_citations_preserve_answer_order_and_original_source_numbers() {
  assert_eq!(lib::cited_source_indices("[0] [81] [x] [] [9999999999999999999999999999999] [2]",80),vec![2]);
  assert!(lib::cited_source_indices("No citations",80).is_empty());
  assert!(lib::cited_source_indices("[1]",0).is_empty());
+}
+#[test]
+fn refreshing_after_review_required_uses_edited_transcript_without_saved_notes() {
+ let mut old = meeting();
+ old.notes = "Private phrase in previous notes".into();
+ let reviewed = lib::edited(&old, old.edit_version, &Edit::Transcript{
+    turn_id: "me:0:0".into(), text: "Edited transcript".into(), start: None, end: None,
+ }).unwrap();
+ for final_pass in [false, true] {
+    let input = lib::notes_input(&reviewed, &reviewed.transcript(), "", final_pass);
+    assert!(input.contains("Edited transcript"));
+    assert!(!input.contains("Private phrase"));
+    assert_eq!(reviewed.notes, old.notes);
+    assert!(lib::export_text(&reviewed, "notes", "text").is_err());
+ }
 }

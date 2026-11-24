@@ -8,7 +8,7 @@ export type Meeting = {
   id: string; title: string; created_at: string; status: string; duration: number;
   turns: Record<string, Turn>; names: Record<string, string>; participants: string[];
   edit_version?: number; undo_version?: number | null; trim_start?: number; trim_end?: number | null; redactions?: { id: string; start: number; end: number }[]; deleted_at?: string | null; notes_need_review?: boolean;
-  notes: string; notes_draft: string; notes_status: string; notes_error: string | null;
+  notes: string; notes_draft: string; notes_status: string; notes_progress?: string | null; notes_error: string | null;
   connection: Record<string, string>; errors: string[]; revision: number; notes_revision: number;
 };
 export type Row = { id: string; turn_id: string; text: string; start: number; end: number; channel: string; speaker: string; final: boolean; words?: Word[] };

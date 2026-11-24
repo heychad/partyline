@@ -54,6 +54,21 @@ test('transcript sentences remain inline and keyboard playable; live capture dis
  passages=rendered.root.findAllByProps({className:'cl-passage'});assert.ok(passages.every(p=>p.props['aria-disabled']&&p.props.tabIndex===-1));
  passages[0].props.onClick();assert.deepEqual(calls,[0,2]);act(()=>rendered.unmount());
 });
+test('a live turn uses one header time and keeps later times and status inline', () => {
+ const row = (id, speaker, start, final = true) => ({id, turn_id:id, speaker, channel:'remote', text:'One sentence.', start, end:start+1, final});
+ const groups = transcriptGroups([row('a','remote:0:A',10), row('b','remote:0:A',16,false), row('c','remote:0:B',22)]);
+ const props = {meeting:{id:'live',duration:30,names:{},redactions:[{start:16,end:17}]}, groups, active:true, independent:true, follow:false};
+ let rendered;
+ act(() => { rendered = create(React.createElement(TranscriptPane,props)); });
+ const root = rendered.root;
+ assert.deepEqual(root.findAllByType('time').map(t=>t.children.join('').trim()), ['00:10','00:16','00:22']);
+ assert.equal(root.findByProps({className:'cl-inline-time'}).parent.type,'p');
+ assert.equal(root.findAllByProps({className:'cl-passage-actions'}).length,0);
+ for (const label of ['Live','Contains redacted text']) {
+  assert.ok(root.findAllByType('span').some(span=>span.children.includes(label) && span.parent.type==='p'));
+ }
+ act(() => rendered.unmount());
+});
 const {default:QuickStart}=await import('../../../frontend/src/components/cloud/QuickStart.tsx');
 test('quick start requires no meeting details and starts directly with the selected input',()=>{
  let starts=0;const microphones=[];

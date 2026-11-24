@@ -1,6 +1,10 @@
 //! Shared meeting editing, sharing, and audio logic. No UI, providers, or Keychain.
 #[path = "model.rs"]
 pub mod model;
+#[path = "notes_plan.rs"]
+pub(crate) mod notes_plan;
+#[path = "notes_events.rs"]
+pub(crate) mod notes_events;
 #[path = "calendar/domain.rs"]
 pub mod calendar_model;
 use model::{Meeting, TimeRange};
@@ -182,6 +186,20 @@ pub fn save_edit(folder: &Path, current: &Meeting, expected: u64, edit: &Edit) -
     atomic_json(&revisions.join(format!("{}.json", current.edit_version)), current)?;
     atomic_json(&folder.join("meeting.json"), &next)?;
     Ok(next)
+}
+
+pub fn notes_input(meeting: &Meeting, transcript: &str, previous: &str, final_pass: bool) -> String {
+    if meeting.notes_need_review {
+        return format!("Complete edited transcript:\n{transcript}");
+    }
+    if !final_pass && !previous.is_empty() && transcript.starts_with(previous) {
+        return format!("Existing running notes:\n{}\n\nNew transcript:\n{}",
+            meeting.notes, &transcript[previous.len()..]);
+    }
+    format!(
+        "Existing notes (preserve topic headings and parent bullet labels unless a correction is necessary):\n{}\n\nComplete transcript:\n{transcript}",
+        meeting.notes
+    )
 }
 
 pub fn export_text(m: &Meeting, content: &str, format: &str) -> Result<String, String> {

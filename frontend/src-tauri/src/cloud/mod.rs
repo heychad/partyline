@@ -70,6 +70,7 @@ impl Shared {
         let mut m = self.meeting.lock().await.clone();
         if persist {
             m.notes_draft.clear();
+            m.notes_progress = None;
             let result = async {
                 let bytes = serde_json::to_vec_pretty(&m).map_err(|_| ())?;
                 tokio::fs::write(self.folder.join("meeting.json.tmp"), bytes)

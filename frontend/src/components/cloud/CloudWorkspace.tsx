@@ -15,7 +15,7 @@ import CalendarPanel, { CalendarPrompt, useCalendar } from './CalendarPanel';
 import { transcriptGroups, transcriptPage } from './transcript';
 import { emptyOutline, outlineDocument, type OutlineState } from './outline';
 import ResizeDivider from './ResizeDivider';
-import { defaults, Preferences, refreshRates } from './workspace';
+import { defaults, Preferences, notesLengths, notesStyles, refreshRates } from './workspace';
 import LibrarySettings from './LibrarySettings';
 import LibraryChat from './LibraryChat';
 import PlaybackBar from './PlaybackBar';
@@ -232,7 +232,24 @@ export default function CloudWorkspace() {
         <div className="cl-panels" style={{gridTemplateColumns:prefs.transcript_visible&&prefs.notes_visible?`minmax(0,${prefs.transcript_percent}fr) 7px minmax(0,${100-prefs.transcript_percent}fr)`:'1fr'}}>{prefs.transcript_visible && <TranscriptPane meeting={meeting} groups={groups} active={active} independent={prefs.pin_transcript} follow={follow} setFollow={setFollow} play={position=>void play({id:meeting.id,position,playing:true}).catch(e=>setError(message(e)))} edit={row=>setEditor({kind:'transcript',turn_id:row.turn_id,text:meeting.turns[row.turn_id].text})} redact={row=>setEditor({kind:'redact',start:row.start,end:Math.min(meeting.duration,row.end)})}/>}
         {prefs.transcript_visible&&prefs.notes_visible&&<ResizeDivider label="Transcript column width" percent value={prefs.transcript_percent} min={20} max={80} preview={transcript_percent=>setPrefs(p=>({...p,transcript_percent}))} change={transcript_percent=>void configure({transcript_percent})}/>}
         {prefs.notes_visible && <section className="cl-panel cl-notes-panel"><div className="cl-panel-heading"><h2>Notes</h2><div className="cl-actions"><button className="cl-icon" aria-label="Collapse all notes" title="Collapse all" disabled={!outlineReady||!noteDocument.nodes.length} onClick={()=>outlineAction({operation:'collapse_all'})}><ChevronsDownUp size={15}/></button><button className="cl-icon" aria-label="Expand all notes" title="Expand all" disabled={!outlineReady||!noteDocument.nodes.length} onClick={()=>outlineAction({operation:'expand_all'})}><ChevronsUpDown size={15}/></button>{!active && !meeting.deleted_at && <button className="cl-text-button" onClick={()=>setEditor({kind:"notes",text:meeting.notes})}>Edit notes</button>}{['updating','finalizing'].includes(meeting.notes_status) && <span className="cl-updating"><Loader2 size={13} className="cl-spin" />{meeting.notes_status === 'finalizing' ? 'Finalizing' : 'Updating'}</span>}<button className="cl-icon" title="Refresh notes" aria-label="Refresh notes" disabled={!rows.length || ['updating','finalizing'].includes(meeting.notes_status)} onClick={() => void action(() => invoke('cloud_refresh_notes', { id: meeting.id }))}><RefreshCw size={15} /></button><button className="cl-icon" title="Copy notes" aria-label="Copy notes" disabled={!rows.length} onClick={() => void action(async () => { await invoke('cloud_share', { id: meeting.id, content: 'notes', format: 'markdown', clipboard: true }); setNotice('Copied notes.'); })}><Copy size={15} /></button></div></div>
-          <div className="cl-notes-meta"><span>{['updating','finalizing'].includes(meeting.notes_status)?'Updating notes…':'Running notes'}</span><Popover.Root><Popover.Trigger className="cl-text-button" aria-label="Change notes refresh interval">{prefs.notes_seconds===0?'Manual':prefs.notes_seconds<60?'Every 30 sec':`Every ${prefs.notes_seconds/60} min`}<ChevronDown size={12}/></Popover.Trigger><Popover.Content className="cl-popover" align="end" sideOffset={6}><label className="cl-refresh">Refresh notes: {prefs.notes_seconds===0?'Manual':`${prefs.notes_seconds} seconds`}<input type="range" aria-label="Notes refresh interval" min={0} max={4} step={1} value={refreshRates.indexOf(prefs.notes_seconds)} onChange={e=>void configure({notes_seconds:refreshRates[Number(e.target.value)]})}/></label></Popover.Content></Popover.Root></div>
+          <div className="cl-notes-meta">
+            <span>{['updating', 'finalizing'].includes(meeting.notes_status) ? (meeting.notes_progress ?? 'Updating notes…') : active ? 'Live notes' : meeting.notes_need_review ? 'Review needed' : meeting.notes ? 'Saved notes' : 'No notes yet'}</span>
+            <Popover.Root>
+              <Popover.Trigger className="cl-text-button" aria-label="Notes settings">
+                {!active ? 'Notes settings' : prefs.notes_seconds === 0 ? 'Manual' : prefs.notes_seconds < 60 ? 'Every 30 sec' : `Every ${prefs.notes_seconds / 60} min`}<ChevronDown size={12}/>
+              </Popover.Trigger>
+              <Popover.Content className="cl-popover cl-notes-settings" align="end" sideOffset={6}>
+                <label className="cl-refresh">Refresh notes: {prefs.notes_seconds===0?'Manual':`${prefs.notes_seconds} seconds`}<input type="range" aria-label="Notes refresh interval" min={0} max={4} step={1} value={refreshRates.indexOf(prefs.notes_seconds)} onChange={e=>void configure({notes_seconds:refreshRates[Number(e.target.value)]})}/></label>
+                <label className="cl-refresh">
+                  Summary length: <span className="cl-length-label">{notesStyles[prefs.notes_length].label}</span>
+                  <input type="range" aria-label="Summary length" aria-valuetext={notesStyles[prefs.notes_length].label} aria-describedby="cl-notes-style-detail"
+                    min={0} max={notesLengths.length - 1} step={1} value={notesLengths.indexOf(prefs.notes_length)}
+                    onChange={e => void configure({notes_length: notesLengths[Number(e.target.value)]})}/>
+                </label>
+                <p id="cl-notes-style-detail" className="cl-field-hint">{notesStyles[prefs.notes_length].detail}</p>
+              </Popover.Content>
+            </Popover.Root>
+          </div>
           <NotesScroll key={meeting.id} version={noteText}>{meeting.notes_need_review && <p className="cl-error">Notes need refresh or review before sharing after your edits.</p>}{meeting.notes_error && <p className="cl-error" role="alert">{meeting.notes_error}</p>}{!meeting.notes && !meeting.notes_draft ? <div className="cl-empty"><p>Decisions, next steps, and useful details will collect here.</p>{active && <span>Notes start after the first completed turn and refresh as the conversation continues.</span>}</div> : <NotesOutline sections={noteDocument.sections} state={outlineState} toggle={(node_id,expanded)=>outlineAction({operation:"set",node_id,expanded})}/>}{!active && meeting.notes_revision < meeting.revision && <p className="cl-field-hint">Speaker labels or text changed. Refresh notes to update them.</p>}</NotesScroll>
         </section>}{!prefs.transcript_visible&&!prefs.notes_visible&&<div className="cl-empty"><p>Choose Transcript or Notes in View.</p></div>}</div>
         <PlaybackBar state={playback} set={play} close={()=>player.current?.close()}/>
