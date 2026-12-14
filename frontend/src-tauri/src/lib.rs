@@ -478,6 +478,9 @@ pub fn run() {
         .manage(audio::init_system_audio_state())
         .manage(summary::summary_engine::ModelManagerState(Arc::new(tokio::sync::Mutex::new(None))))
         .setup(|_app| {
+            cloud::library::drive_audio::initialize_location(_app.handle().path().app_data_dir().ok());
+            cloud::operations::prepare_playback(_app.handle());
+            cloud::backup::resume(_app.handle().clone());
             cloud::calendar::initialize(_app.handle().clone());
             #[cfg(target_os = "windows")]
             match _app.path().resolve(
@@ -625,7 +628,7 @@ pub fn run() {
             cloud::operations::cloud_library, cloud::operations::cloud_edit, cloud::operations::cloud_search,
             cloud::operations::cloud_audio, cloud::operations::cloud_share,
             cloud::chat::cloud_chat_list, cloud::chat::cloud_chat_ask, cloud::chat::cloud_chat_cancel,
-            cloud::backup::cloud_backup_settings, cloud::backup::cloud_backup_configure, cloud::backup::cloud_backup_choose_folder,
+            cloud::backup::cloud_backup_connect, cloud::backup::cloud_backup_settings, cloud::backup::cloud_backup_configure, cloud::backup::cloud_backup_choose_folder,
             cloud::backup::cloud_backup_status, cloud::backup::cloud_backup_start,
             cloud::clients::cloud_client_status, cloud::clients::cloud_client_setup,
             start_recording,

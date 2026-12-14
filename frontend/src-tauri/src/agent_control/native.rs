@@ -143,7 +143,7 @@ impl Backend for Native {
                     "view":self.view.lock().unwrap().clone(),
                     "connections":{"assemblyai":keys.assemblyai,"openai":keys.openai},
                     "capabilities":{"transcript_text_edit":true,"live_input_switch":false,
-                        "meeting_delete":true,"recoverable_trash":true,"trim":true,"redaction":true,"playback":true,
+                        "meeting_delete":true,"recoverable_trash":true,"trim":true,"redaction":true,"playback":true,"drive_mix":true,
                         "live_participant_list_edit":true,"google_calendar":true,"meeting_detection":true,"update_check":false},
                     "permission_scope":"Cloud meetings in this macOS app. Agent access is saved until changed in PartyLine."}),
                 )
@@ -234,7 +234,7 @@ impl Backend for Native {
             }
             ("partyline_notes", "edit") => Ok(json!({"meeting":crate::cloud::operations::cloud_edit(self.app.clone(),id,arguments["expected_version"].as_u64().unwrap(),crate::cloud::library::Edit::Notes{text:text(&arguments,"text")}).await?})),
             ("partyline_export", "text") => crate::cloud::operations::cloud_share(self.app.clone(),id,text(&arguments,"content"),text(&arguments,"format"),arguments["clipboard"].as_bool().unwrap_or(false)).await,
-            ("partyline_export", "audio") => crate::cloud::operations::cloud_audio(self.app.clone(),id,text(&arguments,"channel")).await,
+            ("partyline_export", "audio") => crate::cloud::operations::cloud_audio(self.app.clone(),id,text(&arguments,"channel"),None).await,
             ("partyline_playback", "get") => Ok(json!({"playback":self.view.lock().unwrap().get("playback").cloned().unwrap_or(Value::Null)})),
             ("partyline_playback", "set") => { self.idle().await?; self.ui("playback",arguments).await },
             ("partyline_playback", "close") => self.ui("playback_close",json!({})).await,
@@ -259,8 +259,9 @@ impl Backend for Native {
                 result["ui_synced"]=json!(self.ui("workspace",json!({"panel":"chat"})).await.is_ok());Ok(result)
             }
             ("partyline_chat", "cancel") => crate::cloud::chat::cloud_chat_cancel(id).await,
-            ("partyline_backup", "settings") => Ok(json!(crate::cloud::backup::cloud_backup_settings(self.app.clone())?)),
-            ("partyline_backup", "configure") => Ok(json!(crate::cloud::backup::cloud_backup_configure(self.app.clone(),arguments["automatic"].as_bool().unwrap(),Some(text(&arguments,"folder")))?)),
+            ("partyline_backup", "connect") => crate::cloud::backup::cloud_backup_connect(self.app.clone()).await,
+            ("partyline_backup", "settings") => crate::cloud::backup::cloud_backup_settings(self.app.clone()),
+            ("partyline_backup", "configure") => crate::cloud::backup::cloud_backup_configure(self.app.clone(),arguments["automatic"].as_bool().unwrap(),Some(text(&arguments,"folder")),arguments["drive_account"].as_str().map(str::to_owned)).await,
             ("partyline_backup", "choose_folder") => crate::cloud::backup::cloud_backup_choose_folder(self.app.clone()).await,
             ("partyline_backup", "status") => crate::cloud::backup::cloud_backup_status(self.app.clone()),
             ("partyline_backup", "start") => crate::cloud::backup::cloud_backup_start(self.app.clone(),id).await,

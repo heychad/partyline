@@ -12,7 +12,8 @@ export default function PlaybackBar({ state, set, close }: { state: PlaybackStat
     <button className="cl-icon" aria-label="Forward 10 seconds" disabled={loading} onClick={() => change({ position: Math.min(state.end,state.position+10) })}><SkipForward size={16}/></button>
     <span>{stamp(state.position)}</span><input aria-label="Playback position" type="range" min={state.start} max={state.end || 1} step="0.1" value={state.position} disabled={loading} onChange={e=>change({position:Number(e.target.value)})}/><span>{stamp(state.end)}</span>
     <select aria-label="Playback speed" value={state.speed} disabled={loading} onChange={e=>change({speed:Number(e.target.value)})}>{[0.5,0.75,1,1.25,1.5,1.75,2,2.5,3].map(rate=><option key={rate} value={rate}>{rate}×</option>)}</select>
-    <select aria-label="Playback source" value={state.channel} disabled={loading} onChange={e=>change({channel:e.target.value})}><option value="both">Both sources</option><option value="me">ME</option><option value="remote">Mac audio</option></select>
+    <select aria-label="Playback source" value={state.channel} disabled={loading} onChange={e=>change({channel:e.target.value})}><option value="both">Both sides</option><option value="me">Microphone</option><option value="remote">Mac audio</option></select>
+    {state.audio_source?.startsWith('drive_') && <span className="cl-field-hint" title={state.audio_source==='drive_mix'?'Combined audio from Google Drive':'Original tracks from Google Drive'}>Drive</span>}
     <button className="cl-icon" aria-label="Close playback" onClick={close}><X size={16}/></button>
     {state.error && <p className="cl-error" role="alert">{state.error}</p>}
   </section>;

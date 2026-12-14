@@ -90,7 +90,11 @@ async fn run(
                 10 + index as u32 * 35,
             )
             .await;
-            let audio = s.folder.join(name);
+            let dir=s.folder.clone();
+            let selected=ch.to_string();
+            let sources=tokio::task::spawn_blocking(move || super::library::drive_audio::sources(&dir,&selected))
+                .await.map_err(|_|"Could not load saved audio.")??;
+            let audio = sources.folder.join(name);
             let repair = audio.clone();
             tokio::task::spawn_blocking(move || super::archive::recover_wav(&repair))
                 .await

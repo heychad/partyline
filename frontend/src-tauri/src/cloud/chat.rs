@@ -1,4 +1,4 @@
-use super::{keys, library::{self, Hit}, notes::Sse, operations, safe_id};
+use super::{keys, library::{self, Hit}, library::notes_events::Sse, operations, safe_id};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

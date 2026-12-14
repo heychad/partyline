@@ -1,4 +1,6 @@
 //! Shared meeting editing, sharing, and audio logic. No UI, providers, or Keychain.
+#[path = "drive_audio.rs"]
+pub mod drive_audio;
 #[path = "model.rs"]
 pub mod model;
 #[path = "notes_plan.rs"]
@@ -245,6 +247,8 @@ pub fn render_audio(m: &Meeting, folder: &Path, channel: &str, output: &Path) ->
     idle(m)?;
     if m.deleted_at.is_some() { return Err("Restore this recording before playing it.".into()); }
     let names = match channel { "me" => vec!["microphone.wav"], "remote" => vec!["mac-audio.wav"], "both" => vec!["microphone.wav", "mac-audio.wav"], _ => return Err("Choose both, me, or remote audio.".into()) };
+    let sources=drive_audio::sources(folder,channel)?;
+    let folder=&sources.folder;
     let mut readers = Vec::new();
     for name in names {
         let reader = hound::WavReader::open(folder.join(name)).map_err(|_| "The recorded audio could not be opened.")?;

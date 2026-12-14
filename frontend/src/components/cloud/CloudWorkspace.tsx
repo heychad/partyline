@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
-import { listen, UnlistenFn } from '@tauri-apps/api/event';
+import { emit, listen, UnlistenFn } from '@tauri-apps/api/event';
 import * as Popover from '@radix-ui/react-popover';
 import { Mic, Monitor, Pencil, Settings2, Square, Pause, Play, X, Check, Loader2, Copy, FolderOpen, RefreshCw, ArrowDown, PanelLeft, PanelsTopLeft, MessageCircle, ChevronsDownUp, ChevronsUpDown, Users, ChevronDown, ShieldCheck } from 'lucide-react';
 import { Meeting, isActive, pending, speakerName, stamp, transcriptRows } from './types';
@@ -16,6 +16,7 @@ import { transcriptGroups, transcriptPage } from './transcript';
 import { emptyOutline, outlineDocument, type OutlineState } from './outline';
 import ResizeDivider from './ResizeDivider';
 import { defaults, Preferences, notesLengths, notesStyles, refreshRates } from './workspace';
+import { DriveBackupAction, DriveBackupStatus, useBackup } from './DriveBackup';
 import LibrarySettings from './LibrarySettings';
 import LibraryChat from './LibraryChat';
 import PlaybackBar from './PlaybackBar';
@@ -54,7 +55,7 @@ function Connections({ close, changed }: { close: () => void; changed: (s: KeySt
       <p className="cl-field-hint">Live transcription and speaker labels</p>
       <label>OpenAI <span>{status.openai ? 'Key saved' : 'Required'}</span><input type="password" autoComplete="off" spellCheck={false} value={openai} onChange={e => setOpenai(e.target.value)} placeholder={status.openai ? 'Enter a key to replace it' : 'OpenAI API key'} /></label>
       <p className="cl-field-hint">GPT-6.1 Terra · running notes and final summary</p>
-      <p className="cl-privacy">Recording sends microphone and Mac audio to AssemblyAI, and transcript text to OpenAI. Audio and notes are also saved on this Mac. API usage is billed by each provider.</p>
+      <p className="cl-privacy">Recording sends microphone and Mac audio to AssemblyAI, and transcript text to OpenAI. Audio storage follows your settings. Notes stay on this Mac. API usage is billed by each provider.</p>
       {error && <p className="cl-error" role="alert">{error}</p>}{success && <p className="cl-success" role="status"><Check size={16} /> {success}</p>}
       <div className="cl-actions"><button type="button" className="cl-button" disabled={busy} onClick={() => void save(false)}>Save keys</button><button type="submit" className="cl-button cl-primary" disabled={busy}>{busy ? <Loader2 className="cl-spin" size={16} /> : <Check size={16} />} Save & test</button></div>
     </form>
@@ -117,7 +118,7 @@ export default function CloudWorkspace() {
   useEffect(()=>{let disposed=false;let off:UnlistenFn|undefined;void listen<Preferences>('cloud-preferences',({payload})=>setPrefs(payload)).then(f=>{if(disposed)f();else off=f;});void invoke<Preferences>('cloud_preferences').then(p=>{if(!disposed)setPrefs(p);}).catch(e=>setError(message(e)));return()=>{disposed=true;off?.();};},[]);
   const [editor,setEditor]=useState<Edit | null>(null); const [sharing,setSharing]=useState(false);
   const [playback,setPlayback]=useState(emptyPlayback); const player=useRef<PlaybackController | null>(null);
-  useEffect(()=>{const audio=new Audio();player.current=new PlaybackController(audio,(id,channel)=>invoke('cloud_audio',{id,channel}),convertFileSrc,setPlayback);return()=>{player.current?.close();player.current=null;};},[]);
+  useEffect(()=>{const audio=new Audio();player.current=new PlaybackController(audio,(id,channel)=>invoke('cloud_audio',{id,channel,playback:true}),convertFileSrc,setPlayback,(id,ticket)=>void emit('cloud-playback-released',[id,ticket]));return()=>{player.current?.close();player.current=null;};},[]);
   useEffect(()=>{player.current?.observeRecording(meeting?.id??null,meeting?.edit_version??0);},[meeting?.id,meeting?.edit_version]);
   async function play(request: PlaybackRequest) { if(selected.current!==request.id) await open(request.id); if(!player.current) throw new Error('Playback is unavailable.'); await player.current.set(request); }
   async function performEdit(edit: Edit) { if(meeting) await action(async()=>{const m=await editMeeting(meeting,edit);setMeeting(m);void refreshHistory();}); }
@@ -163,6 +164,7 @@ export default function CloudWorkspace() {
     try { await invoke('cloud_rename_speaker', { id: meeting!.id, speaker, name }); } catch (e) { setError(message(e)); throw e; }
   }
   const active = isActive(meeting); const recording = meeting?.status === 'recording' || meeting?.status === 'paused';
+  const backup = useBackup(meeting?.id ?? '', !!meeting && !active && !meeting.deleted_at);
   const speakers = meeting ? Array.from(new Set(rows.map(r => r.speaker))).filter(id => id !== 'me' && !pending(id)) : [];
   useCloudAgentBridge({
     view: { selected_id: meeting?.id ?? null, follow, connections_open: connections,
@@ -220,7 +222,7 @@ export default function CloudWorkspace() {
         <header className="cl-toolbar"><div><div className="cl-status"><i className={meeting.status === 'recording' ? 'live' : ''} />{({ connecting: 'Connecting', recording: 'Recording', paused: 'Paused', finishing: 'Finishing notes', complete: 'Saved', interrupted: 'Interrupted' } as Record<string, string>)[meeting.status] || meeting.status}<span>{stamp(active ? Math.max(levels.duration, meeting.duration) : meeting.duration)}</span></div><h1><button className="cl-title-edit" disabled={!!meeting.deleted_at} aria-label="Edit meeting details" onClick={()=>setEditor({kind:'details',title:meeting.title,participants:meeting.participants})}>{meeting.title}<Pencil size={15}/></button></h1></div>
           <div className="cl-actions">{!active && <SavedActions meeting={meeting} edit={setEditor} share={()=>setSharing(true)} perform={edit=>void performEdit(edit)}/>}</div>
         </header>
-        {!active && !meeting.deleted_at && <div className="cl-library-actions"><button className="cl-text-button" onClick={()=>void action(async()=>{await invoke('cloud_backup_start',{id:meeting.id});setNotice('Backup started. Track progress in Settings.');})}>Back up to Drive</button><button className="cl-button" onClick={()=>void play({id:meeting.id,position:meeting.trim_start??0,playing:true}).catch(e=>setError(message(e)))}><Play size={15}/> Listen</button><span className="cl-muted">{meeting.trim_start || meeting.trim_end ? `Selected range ${stamp(meeting.trim_start??0)}–${stamp(meeting.trim_end??meeting.duration)}` : 'Click a transcript passage to listen'}</span><button className="cl-text-button" onClick={()=>setEditor({kind:'redact',start:meeting.trim_start??0,end:meeting.trim_end??meeting.duration})}>Redact range</button>{meeting.redactions?.map(r=><button className="cl-text-button" key={r.id} onClick={()=>void performEdit({kind:'unredact',redaction_id:r.id})}>Unredact {stamp(r.start)}–{stamp(r.end)}</button>)}</div>}
+        {!active && !meeting.deleted_at && <div className="cl-library-actions"><DriveBackupAction backup={backup} busy={busy} start={()=>void action(async()=>{await invoke('cloud_backup_start',{id:meeting.id});})}/><DriveBackupStatus backup={backup}/><button className="cl-button" onClick={()=>void play({id:meeting.id,position:meeting.trim_start??0,playing:true}).catch(e=>setError(message(e)))}><Play size={15}/> Listen</button><span className="cl-muted">{meeting.trim_start || meeting.trim_end ? `Selected range ${stamp(meeting.trim_start??0)}–${stamp(meeting.trim_end??meeting.duration)}` : 'Click a transcript passage to listen'}</span><button className="cl-text-button" onClick={()=>setEditor({kind:'redact',start:meeting.trim_start??0,end:meeting.trim_end??meeting.duration})}>Redact range</button>{meeting.redactions?.map(r=><button className="cl-text-button" key={r.id} onClick={()=>void performEdit({kind:'unredact',redaction_id:r.id})}>Unredact {stamp(r.start)}–{stamp(r.end)}</button>)}</div>}
 
         {!active && !meeting.deleted_at && <details className="cl-recovery"><summary>Recover transcript from saved audio{meeting.recovery_needed?' · Recommended':''}</summary><p className="cl-field-hint">Reprocess the selected original audio with AssemblyAI, including trimmed or redacted passages. Its transcript will be replaced; originals and undo are kept. Confirm recovered speakers and refresh notes afterward. Provider charges apply.</p><div className="cl-actions"><select aria-label="Recovery audio channel" value={recoveryChannel} onChange={e=>setRecoveryChannel(e.target.value)}><option value="both">Both channels</option><option value="me">Microphone</option><option value="remote">Mac audio</option></select><button className="cl-button" disabled={busy||meeting.recovery?.status==='running'} onClick={()=>void action(()=>invoke('cloud_recovery_start',{id:meeting.id,channel:recoveryChannel,expectedVersion:meeting.edit_version??0}))}>Recover transcript</button>{meeting.recovery?.status==='running'&&<button className="cl-text-button" onClick={()=>void action(()=>invoke('cloud_recovery_cancel',{id:meeting.id}))}>Cancel recovery</button>}</div>{meeting.recovery?.status&&<p role="status">{meeting.recovery.status} · {meeting.recovery.phase} · {meeting.recovery.progress}%</p>}{meeting.recovery?.error&&<p className="cl-error" role="alert">{meeting.recovery.error}</p>}</details>}
         {meeting.errors.length > 0 && <details className="cl-warning"><summary>{meeting.errors[meeting.errors.length - 1]}</summary>{meeting.errors.slice(0,-1).map(e => <p key={e}>{e}</p>)}</details>}

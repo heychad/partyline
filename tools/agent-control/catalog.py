@@ -103,7 +103,7 @@ TOOLS = [
         action('copy', 'control', 'Copy meeting export', {'id': ID}, ['id']),
         action('reveal', 'control', 'Reveal meeting files', {'id': ID}, ['id']),
     ]),
-    tool('playback', 'Listen to saved audio in PartyLine. Positions use original recording seconds; trims constrain playback and redactions are silent. set opens the recording and applies only supplied values. Poll get for loading, playing, paused, ended, and error state. Playback never starts capture.', [
+    tool('playback', 'Listen to saved audio in PartyLine. Both sides is the default. Playback reports audio_source (drive_mix, drive_tracks, or local). Positions use original recording seconds; trims constrain playback and redactions are silent. set opens the recording and applies only supplied values. Poll get for playback state and current_passage (fragment ID, turn ID, start, end), or null between passages. Playback never starts capture.', [
         action('get', 'read', 'Read playback state'),
         action('set', 'control', 'Control recorded audio', {'id': ID, 'position': TIME, 'speed': SPEED, 'channel': CHANNEL, 'playing': BOOL}, ['id']),
         action('close', 'control', 'Close audio playback'),
@@ -128,9 +128,10 @@ TOOLS = [
         action('ask', 'control', 'Ask recordings', {'question': string(2000,1), 'meeting_id': ID}, ['question']),
         action('cancel', 'control', 'Cancel recording answer', {'id': ID}, ['id']),
     ]),
-    tool('backup', 'Back up audio and text to the selected Google Drive for desktop folder. Trims and redactions apply to each new version; existing backup versions remain. Copied means local folder copy completed, not verified cloud upload. Poll status for progress, errors, and retry with start.', [
-        action('settings', 'read', 'Read backup settings'),
-        action('configure', 'control', 'Change backup settings', {'automatic': BOOL, 'folder': string(4096)}, ['automatic','folder']),
+    tool('backup', 'Connect a private Google Drive account with human approval. Set drive_account to its verified email and folder to an empty string for Drive storage. The folder and all three unedited MP3s use the recording date and meeting title. Verify again to sync names. Local WAVs are removed only after verification. Status includes destination, combined_verified, and audio_filenames after verification. Use an empty drive_account to return to local recording. A desktop folder only receives edited copies. Poll status and retry with start.', [
+        action('connect','control','Connect Google Drive in the browser'),
+        action('settings', 'read', 'Read storage settings and the active Drive path'),
+        action('configure', 'control', 'Change audio storage', {'automatic': BOOL, 'folder': string(4096), 'drive_account':string(320)}, ['automatic','folder']),
         action('choose_folder', 'control', 'Open backup folder chooser'),
         action('status', 'read', 'Read backup progress'),
         action('start', 'control', 'Back up recording', {'id': ID}, ['id']),

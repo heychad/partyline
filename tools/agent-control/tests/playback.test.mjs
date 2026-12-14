@@ -24,3 +24,57 @@ test('opening a cited recording keeps its pending load; editing that recording i
  controller.observeRecording('two',30);
  await another;assert.equal(controller.state.id,'two');assert.equal(controller.state.status,'playing');
 });
+
+test('clicks during preparation share one audio load and play the last requested passage', async () => {
+  const audio = new Audio();
+  let finish;
+  let loads = 0;
+  const controller = new PlaybackController(audio, () => {
+    loads++;
+    return new Promise(resolve => { finish = resolve; });
+  }, path => path, () => {});
+  const first = controller.set({id:'one', position:272, playing:true});
+  const next = controller.set({id:'one', position:286, playing:true});
+  const speed = controller.set({id:'one', speed:1.5});
+  assert.equal(controller.state.status,'loading');
+  assert.equal(controller.state.position,286);
+  finish({path:'safe.wav', start:5, end:5900});
+  await Promise.all([first,next,speed]);
+  assert.equal(loads,1);
+  assert.equal(audio.currentTime,281);
+  assert.equal(audio.playbackRate,1.5);
+  assert.equal(controller.state.status,'playing');
+});
+
+test('a pause during metadata loading wins over the original play request', async () => {
+  const {audio,controller}=fixture();
+  let loaded;
+  audio.load=()=>{loaded=true;};
+  const play=controller.set({id:'one',position:8,playing:true});
+  await Promise.resolve();
+  assert.ok(loaded);
+  const pause=controller.set({id:'one',playing:false});
+  audio.dispatchEvent(new Event('loadedmetadata'));
+  await Promise.all([play,pause]);
+  assert.equal(controller.state.status,'paused');
+  assert.equal(audio.currentTime,3);
+});
+
+test('closing releases only the disposable playback ticket including late loads',async()=>{
+ const freed=[];let resolve;
+ const player=new PlaybackController(new Audio(),()=>new Promise(done=>{resolve=done}),p=>p,()=>{},(id,ticket)=>freed.push([id,ticket]));
+ const audio={meeting_id:'one',path:'preview',start:0,end:10,duration:10,channel:'both',edit_version:1};
+ const pending=player.set({id:'one',playing:true});player.close();resolve({...audio,playback_ticket:'late'});await pending;
+ const playing=player.set({id:'one',playing:true});resolve({...audio,playback_ticket:'active'});await playing;player.close();player.close();
+ assert.deepEqual(freed,[['one','late'],['one','active']]);
+});
+
+test('Drive mix provenance follows the active channel and clears on close',async()=>{
+ const player=new PlaybackController(new Audio(),async(id,channel)=>({meeting_id:id,path:'audio',start:0,end:5,duration:5,edit_version:0,channel,audio_source:channel==='both'?'drive_mix':'drive_tracks'}),p=>p,()=>{});
+ await player.set({id:'one',position:2,playing:false});
+ assert.equal(player.state.audio_source,'drive_mix');
+ await player.set({id:'one',channel:'remote'});
+ assert.equal(player.state.audio_source,'drive_tracks');
+ assert.equal(player.state.position,2);
+ player.close();assert.equal(player.state.audio_source,undefined);
+});

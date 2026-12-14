@@ -479,3 +479,22 @@ async fn calendar_read_control_and_secret_audit_match_the_shared_service() {
  assert!(service.execute(request("calendar",json!({"action":"select","account_id":"one","calendar_ids":"primary"}))).await.is_err());
  assert!(service.execute(request("calendar",json!({"action":"detection_configure","enabled":"yes"}))).await.is_err());
 }
+
+#[tokio::test]
+async fn private_audio_storage_requires_control_and_propagates_verification(){
+    let backend=Arc::new(Fake::default());
+    let service=Service::new(backend.clone());
+    let args=json!({"action":"configure","folder":"","automatic":true,"drive_account":"a@example.com"});
+    service.set_access(Access::Read);
+    assert!(service.execute(request("backup",args.clone())).await.is_err());
+    assert!(service.execute(request("backup",json!({"action":"connect"}))).await.is_err());
+    assert!(backend.calls.lock().unwrap().is_empty());
+    let state=json!({"items":[{"status":"verified","cloud_upload_verified":true,"combined_verified":true,"audio_filenames":["2026-12-12 — Planning — Combined.mp3","2026-12-12 — Planning — Microphone.mp3","2026-12-12 — Planning — Mac audio.mp3"],"destination":"My Drive/PartyLine/2026-12-12 — Planning"}]});
+    *backend.response.lock().unwrap()=Some(Ok(state.clone()));
+    assert_eq!(service.execute(request("backup",json!({"action":"status"}))).await.unwrap(),state);
+    service.set_access(Access::Control);
+    *backend.response.lock().unwrap()=Some(Err("Drive account changed".into()));
+    assert!(service.execute(request("backup",args.clone())).await.is_err());
+    assert_eq!(backend.calls.lock().unwrap().last().unwrap().1,args);
+    assert!(service.execute(request("backup",json!({"action":"configure","folder":"","automatic":true,"drive_account":true}))).await.is_err());
+}

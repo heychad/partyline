@@ -149,3 +149,82 @@ test('calendar renders the native privacy notice and opens its policy through th
     else globalThis.window = previous;
   }
 });
+
+const {DriveBackupAction, DriveBackupStatus} = await import('../../../frontend/src/components/cloud/DriveBackup.tsx');
+test('Drive status shows the verified filenames and only offers retry once the transfer stops', () => {
+  const names = ['Combined', 'Microphone', 'Mac audio'].map(part => '2026-12-14 — Design — ' + part + '.mp3');
+  const backup = {meeting_id:'one', status:'verified', combined_verified:true, audio_filenames:names};
+  let calls = 0;
+  let rendered;
+  const show = state => React.createElement(React.Fragment, null,
+    React.createElement(DriveBackupStatus, {backup:state}),
+    React.createElement(DriveBackupAction, {backup:state, busy:false, start:()=>calls++}));
+  act(() => { rendered = create(show(backup)); });
+  const status = () => rendered.root.findByProps({role:'status'});
+  const action = () => rendered.root.findByType('button');
+  assert.equal(status().children.join(''), 'On Drive · 3 MP3s');
+  assert.deepEqual(status().props.title.split('\n'), names);
+  assert.equal(action().props.children, 'Verify Drive audio');
+  for (const phase of ['queued','uploading','verifying']) {
+    act(() => rendered.update(show({status:phase})));
+    assert.equal(action().props.disabled, true);
+    assert.equal(status().props.title, undefined);
+  }
+  act(() => rendered.update(show({status:'failed', error:'Check your connection.'})));
+  assert.equal(rendered.root.findByProps({role:'alert'}).children.join(''), 'Check your connection.');
+  assert.equal(action().props.children, 'Retry Drive backup');
+  assert.equal(action().props.disabled, false);
+  action().props.onClick();
+  assert.equal(calls, 1);
+  act(() => rendered.unmount());
+});
+
+test('Drive settings require a separate opt-in, retain the account on pause, and allow a return to local storage', async () => {
+  const {mockIPC, clearMocks} = require('@tauri-apps/api/mocks');
+  const previous = globalThis.window;
+  const styles = registerHooks({load(url, context, next) {
+    return url.endsWith('.css') ? {format:'module', shortCircuit:true, source:''} : next(url, context);
+  }});
+  const changes = [];
+  const account = 'recorder@example.test';
+  const folder = 'My Drive/vault/resources/call-recordings';
+  let config = {drive_path:folder, automatic:false, folder:null, drive_account:null};
+  let app;
+  try {
+    const {default: Settings} = await import('../../../frontend/src/components/cloud/LibrarySettings.tsx');
+    globalThis.window = {crypto:globalThis.crypto};
+    mockIPC((command, args) => {
+      if (command === 'plugin:agent-control|permissions') return {access:'off', activity:[], error:null};
+      if (command === 'cloud_backup_status') return {items:[]};
+      if (command === 'cloud_backup_settings') return config;
+      if (command === 'cloud_backup_connect') return {account};
+      assert.equal(command, 'cloud_backup_configure');
+      changes.push(args);
+      config = {...config, automatic:args.automatic, drive_account:args.driveAccount ?? config.drive_account};
+      return config;
+    }, {shouldMockEvents:true});
+    const button = text => app.root.findAllByType('button').find(b => b.children.join('') === text);
+    await act(async () => { app = create(React.createElement(Settings, {close:()=>{}, connections:()=>{}, connected:true})); });
+    await act(async () => button('Connect Google Drive').props.onClick());
+    assert.deepEqual(changes, []);
+    await act(async () => button('Use Drive for new recordings · ' + account).props.onClick());
+    assert.equal(app.root.findByProps({className:'cl-folder'}).children.join(''), account + ' · ' + folder);
+    const automatic = app.root.findAllByType('input').find(input => input.props.type === 'checkbox');
+    assert.equal(automatic.props.checked, true);
+    await act(async () => automatic.props.onChange({target:{checked:false}}));
+    assert.equal(config.drive_account, account);
+    await act(async () => button('Keep new recordings on this Mac').props.onClick());
+    assert.ok(button('Connect Google Drive'));
+    assert.deepEqual(changes, [
+      {automatic:true, folder:null, driveAccount:account},
+      {automatic:false, folder:null},
+      {automatic:false, folder:null, driveAccount:''},
+    ]);
+  } finally {
+    if (app) act(() => app.unmount());
+    styles.deregister();
+    clearMocks();
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});
