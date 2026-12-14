@@ -5,7 +5,9 @@ import { CalendarDays, X, RefreshCw } from 'lucide-react';
 import type { Meeting } from './types';
 export type CalendarEvent={key:string;account_id:string;calendar_id:string;event_id:string;title:string;start:string;end:string;participants:string[];meeting_url:string|null};
 type Account={id:string;email:string;selected:string[];calendars:{id:string;name:string;primary:boolean}[]};
-export type CalendarState={configured:boolean;accounts:Account[];events:CalendarEvent[];account_errors:Record<string,string>;phase:string;error:string|null;last_sync:string|null;detection:{enabled:boolean;signals:{id:string;app:string;evidence:string}[];error:string|null;last_scan:string|null}};
+export type CalendarPrivacyNotice={policy_url:string;access:string;processing:string;removal:string};
+export function CalendarPrivacy({notice,open}:{notice:CalendarPrivacyNotice;open:()=>void}){return <div className="cl-calendar-privacy"><p className="cl-field-hint">{notice.access}</p><p className="cl-field-hint">{notice.processing}</p><details><summary>Removing access</summary><p className="cl-field-hint">{notice.removal}</p></details><button type="button" className="cl-text-button" onClick={open}>Privacy policy</button></div>;}
+export type CalendarState={privacy:CalendarPrivacyNotice;configured:boolean;accounts:Account[];events:CalendarEvent[];account_errors:Record<string,string>;phase:string;error:string|null;last_sync:string|null;detection:{enabled:boolean;signals:{id:string;app:string;evidence:string}[];error:string|null;last_scan:string|null}};
 export const calendarAction=(request:Record<string,unknown>)=>invoke<CalendarState>('cloud_calendar_action',{request});
 export function useCalendar(){
  const [state,setState]=useState<CalendarState|null>(null);const [error,setError]=useState('');
@@ -35,6 +37,7 @@ export default function CalendarPanel({state,loadError,meeting,close,changed}:{s
     {!a.calendars.length&&<p className="cl-muted">Refresh to load calendars.</p>}
     <button className="cl-text-button" disabled={disabled} onClick={()=>action({action:'connect',account_id:a.id})}>Reconnect</button><button className="cl-text-button" disabled={disabled} onClick={()=>action({action:'disconnect',account_id:a.id})}>Remove account</button>
    </div>)}
+   {state.privacy&&<CalendarPrivacy notice={state.privacy} open={()=>action({action:'privacy'})}/>}
    <div className="cl-actions"><button className="cl-button" disabled={!state.configured||disabled} onClick={()=>action({action:'connect'})}>Add Google account</button><button className="cl-icon" aria-label="Refresh calendars" disabled={disabled||!state.accounts.length} onClick={()=>action({action:'refresh'})}><RefreshCw size={17}/></button></div>
    {waiting&&<p role="status">{state.phase==='awaiting_google'?'Finish Google sign-in in your browser.':state.phase==='refreshing'?'Refreshing calendars…':state.phase==='cancelling'?'Cancelling sign-in…':'Saving connection…'}{['awaiting_google','cancelling'].includes(state.phase)&&<button className="cl-text-button" disabled={busy||state.phase==='cancelling'} onClick={()=>action({action:'cancel'})}>Cancel sign-in</button>}</p>}
    <p className="cl-field-hint">Read-only access. Selected event details stay local until you attach them to a recording. Invitees are name suggestions.</p>

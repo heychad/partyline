@@ -121,7 +121,7 @@ impl Backend for Native {
         let action = arguments["action"].as_str().ok_or("Missing action.")?;
         let id = text(&arguments, "id");
         match (tool, action) {
-            ("partyline_calendar", "status" | "import_client" | "configure_client" | "connect" | "cancel" | "refresh" | "select" | "disconnect" | "detection_configure" | "dismiss") => {
+            ("partyline_calendar", "status" | "privacy" | "import_client" | "configure_client" | "connect" | "cancel" | "refresh" | "select" | "disconnect" | "detection_configure" | "dismiss") => {
                 crate::cloud::calendar::cloud_calendar_action(self.app.clone(),arguments).await
             }
             ("partyline_calendar", "link" | "unlink") => {

@@ -110,3 +110,42 @@ test('chat shows only cited sources and opens their original audio positions',()
  assert.deepEqual(buttons.map(b=>b.props.children[1]),[57,79,58]);buttons[0].props.onClick();assert.deepEqual(opened,[sources[56]]);assert.equal(opened[0].start,560);
  act(()=>rendered.update(React.createElement(ChatCitations,{sources,indices:[],open:()=>{}})));assert.equal(rendered.root.findAllByType('button').length,0);act(()=>rendered.unmount());
 });
+
+test('calendar renders the native privacy notice and opens its policy through the shared callback', async () => {
+  const privacy = {
+    policy_url: 'https://example.test/privacy',
+    access: 'Read-only calendar access.',
+    processing: 'OpenAI and AssemblyAI receive copied details.',
+    removal: 'Saved attachments remain.',
+  };
+  const state = {privacy, configured:true, phase:'idle', accounts:[], events:[],
+    account_errors:{}, detection:{enabled:false, signals:[]}};
+  const panel = React.createElement(CalendarPanel, {state, loadError:'', meeting:null, close:()=>{}, changed:()=>{}});
+  const html = renderToStaticMarkup(panel);
+  for (const value of [privacy.access, privacy.processing, privacy.removal]) assert.ok(html.includes(value));
+  assert.ok(html.includes('Privacy policy') && html.indexOf('Privacy policy') < html.indexOf('Add Google account'));
+
+  const previous = globalThis.window;
+  const calls = [];
+  let rendered;
+  try {
+    globalThis.window = {__TAURI_INTERNALS__:{invoke:async (command, args) => {
+      calls.push([command, args]);
+      if (calls.length === 1) throw new Error('Could not open the privacy policy. Try again.');
+      return state;
+    }}};
+    act(() => { rendered = create(panel); });
+    const open = () => rendered.root.findAllByType('button').find(b => b.props.children === 'Privacy policy').props.onClick();
+    assert.equal(calls.length, 0);
+    await act(async () => open());
+    assert.match(rendered.root.findByProps({role:'alert'}).children.join(''), /Could not open the privacy policy/);
+    await act(async () => open());
+    assert.equal(rendered.root.findAllByProps({role:'alert'}).length, 0);
+    const expected = ['cloud_calendar_action', {request:{action:'privacy'}}];
+    assert.deepEqual(calls, [expected, expected]);
+  } finally {
+    if (rendered) act(() => rendered.unmount());
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});

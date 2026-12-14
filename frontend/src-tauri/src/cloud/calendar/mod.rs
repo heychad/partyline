@@ -65,7 +65,7 @@ fn persist(app: &AppHandle, settings: &Settings) -> Result<(), String> {
 }
 fn snapshot() -> Value {
     let s = state();
-    json!({"configured":!s.settings.client_id.is_empty(),"accounts":s.settings.accounts,"events":s.events,"account_errors":s.errors,"phase":if s.phase.is_empty(){"idle"}else{&s.phase},"error":s.error,"last_sync":s.last_sync,"detection":{"enabled":s.settings.detection_enabled,"signals":s.signals,"error":s.detection_error,"last_scan":s.last_scan},"window":{"past_hours":12,"future_days":7}})
+    json!({"privacy":library::calendar_model::privacy_notice(),"configured":!s.settings.client_id.is_empty(),"accounts":s.settings.accounts,"events":s.events,"account_errors":s.errors,"phase":if s.phase.is_empty(){"idle"}else{&s.phase},"error":s.error,"last_sync":s.last_sync,"detection":{"enabled":s.settings.detection_enabled,"signals":s.signals,"error":s.detection_error,"last_scan":s.last_scan},"window":{"past_hours":12,"future_days":7}})
 }
 fn publish(app: &AppHandle) {
     let _ = app.emit("cloud-calendar", snapshot());
@@ -318,6 +318,12 @@ pub async fn cloud_calendar_action(app: AppHandle, request: Value) -> Result<Val
     let action = text(&request, "action")?;
     match action {
         "status" => {}
+        "privacy" => {
+            let result = tokio::process::Command::new("open")
+                .arg(library::calendar_model::PRIVACY_URL).status().await
+                .map_err(|_| "Could not open the privacy policy. Try again.")?;
+            if !result.success() { return Err("Could not open the privacy policy. Try again.".into()); }
+        }
         "configure_client" => {
             save_client(
                 &app,

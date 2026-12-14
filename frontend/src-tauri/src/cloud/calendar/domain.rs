@@ -1,7 +1,17 @@
 //! Provider-independent calendar and detection rules; never handles audio.
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub const PRIVACY_URL: &str = "https://heychad.github.io/partyline/privacy.html";
+pub fn privacy_notice() -> Value {
+    json!({
+        "policy_url": PRIVACY_URL,
+        "access": "PartyLine reads your account email, calendar list, and selected events. It cannot change Google calendars.",
+        "processing": "Calendar suggestions stay on this Mac. If you copy an event title or invitees into a recording, the title can go to OpenAI for notes and answers, and names can go to AssemblyAI as transcription hints. PartyLine suggests names for you to confirm.",
+        "removal": "Remove an account here to delete its local connection. Saved recording attachments remain. You can revoke access in your Google Account settings."
+    })
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Event {
@@ -266,5 +276,22 @@ mod tests {
         assert_eq!(d.update(signal()).len(), 1);
         assert!(classify("com.heychad.partyline").is_none());
         assert!(classify("com.google.Chrome").unwrap().1.contains("may be"));
+    }
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+    #[test]
+    fn privacy_notice_is_readable_without_credentials_and_has_a_fixed_https_destination() {
+        let notice=privacy_notice();
+        let url=url::Url::parse(notice["policy_url"].as_str().unwrap()).unwrap();
+        assert_eq!(url.as_str(), "https://heychad.github.io/partyline/privacy.html");
+        assert_eq!(url.scheme(),"https");
+        assert!(url.query().is_none());
+        assert!(notice["access"].as_str().unwrap().contains("cannot change"));
+        assert!(notice["processing"].as_str().unwrap().contains("OpenAI"));
+        assert!(notice["processing"].as_str().unwrap().contains("AssemblyAI"));
+        assert!(notice["removal"].as_str().unwrap().contains("attachments remain"));
     }
 }

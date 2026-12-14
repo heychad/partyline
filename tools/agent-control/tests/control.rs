@@ -467,9 +467,13 @@ async fn calendar_read_control_and_secret_audit_match_the_shared_service() {
  let backend=Arc::new(Fake::default());let service=Service::new(backend.clone());
  service.set_access(Access::Read);
  assert!(service.execute(request("calendar",json!({"action":"status"}))).await.is_ok());
- for args in [json!({"action":"connect"}),json!({"action":"refresh"}),json!({"action":"select","account_id":"one","calendar_ids":["primary"]}),json!({"action":"disconnect","account_id":"one"}),json!({"action":"detection_configure","enabled":true})] {assert!(service.execute(request("calendar",args)).await.is_err());}
+ for args in [json!({"action":"privacy"}),json!({"action":"connect"}),json!({"action":"refresh"}),json!({"action":"select","account_id":"one","calendar_ids":["primary"]}),json!({"action":"disconnect","account_id":"one"}),json!({"action":"detection_configure","enabled":true})] {assert!(service.execute(request("calendar",args)).await.is_err());}
  assert_eq!(backend.calls.lock().unwrap().len(),1);
  service.set_access(Access::Control);
+ assert!(service.execute(request("calendar",json!({"action":"privacy"}))).await.is_ok());
+ *backend.response.lock().unwrap()=Some(Err("Could not open the privacy policy. Try again.".into()));
+ assert!(service.execute(request("calendar",json!({"action":"privacy"}))).await.unwrap_err().contains("Could not open the privacy policy"));
+ *backend.response.lock().unwrap()=None;
  assert!(service.execute(request("calendar",json!({"action":"configure_client","client_id":"fixture.apps.googleusercontent.com","client_secret":"NEVER-LOG-THIS"}))).await.is_ok());
  let activity=serde_json::to_string(&service.activity()).unwrap();assert!(!activity.contains("NEVER-LOG-THIS"));assert!(!activity.contains("fixture.apps"));
  assert!(service.execute(request("calendar",json!({"action":"select","account_id":"one","calendar_ids":"primary"}))).await.is_err());

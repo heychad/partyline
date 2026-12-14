@@ -2149,6 +2149,18 @@
           "type": "object",
           "properties": {
             "action": {
+              "const": "privacy"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
               "const": "import_client"
             }
           },
@@ -2371,6 +2383,7 @@
     "_meta": {
       "partyline/permissions": {
         "status": "read",
+        "privacy": "control",
         "import_client": "control",
         "configure_client": "control",
         "connect": "control",
@@ -2384,7 +2397,8 @@
         "unlink": "control"
       },
       "partyline/labels": {
-        "status": "Read calendar accounts, events, sign-in progress, and call suggestions",
+        "status": "Read calendar accounts, events, sign-in progress, call suggestions, and the shared privacy notice",
+        "privacy": "Open the calendar privacy policy in the default browser",
         "import_client": "Open the native file picker to import a Google Desktop OAuth client JSON; secrets never returned",
         "configure_client": "Save Google Desktop OAuth client",
         "connect": "Open Google account sign-in; optional account_id requires reconnecting that same account",

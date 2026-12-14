@@ -148,7 +148,8 @@ TOOLS = [
         action('close', 'control', 'Close Connections'),
     ]),
     tool('calendar', 'Connect multiple Google accounts with read-only calendar access. OAuth consent stays in the system browser. Secrets are write-only in Keychain. Poll status for sign-in, refresh, errors, calendar selections, events, and local microphone-based call suggestions. Browser activity means a possible call, not a verified meeting. Never infer speaker identities from invitees. Disconnect removes this local connection; Google grants can be revoked in the Google account. No automatic recording.', [
-        action('status','read','Read calendar accounts, events, sign-in progress, and call suggestions'),
+        action('status','read','Read calendar accounts, events, sign-in progress, call suggestions, and the shared privacy notice'),
+        action('privacy','control','Open the calendar privacy policy in the default browser'),
         action('import_client','control','Open the native file picker to import a Google Desktop OAuth client JSON; secrets never returned'),
         action('configure_client','control','Save Google Desktop OAuth client',{'client_id':string(512,1),'client_secret':string(512,1)},['client_id','client_secret']),
         action('connect','control','Open Google account sign-in; optional account_id requires reconnecting that same account',{'account_id':string(128,1)}),
