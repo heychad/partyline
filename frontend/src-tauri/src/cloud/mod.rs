@@ -137,7 +137,7 @@ async fn get(app: &AppHandle, id: &str) -> Result<Arc<Shared>, String> {
     let mut meeting: Meeting = serde_json::from_slice(&data).map_err(|_| {
         "The saved meeting could not be read. Your audio files are still in its folder.".to_string()
     })?;
-    if ["connecting", "recording", "paused", "finishing"].contains(&meeting.status.as_str()) {
+    if ["connecting", "recording", "paused", "finishing", "processing"].contains(&meeting.status.as_str()) {
         meeting.status = "interrupted".into();
         meeting.notes_status = "idle".into();
         meeting.notes_draft.clear();
@@ -145,7 +145,10 @@ async fn get(app: &AppHandle, id: &str) -> Result<Arc<Shared>, String> {
         meeting.recovery_needed = true;
         let mut durations = Vec::new();
         for name in ["microphone.wav", "mac-audio.wav"] {
-            if let Ok(duration) = archive::recover_wav(&folder.join(name)) { durations.push(duration); }
+            let path = folder.join(name);
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+                if let Ok(duration) = archive::recover_wav(&path) { durations.push(duration); }
+            }
         }
         if !durations.is_empty() { meeting.duration = durations.into_iter().fold(meeting.duration, f64::max); }
         meeting.errors.push(

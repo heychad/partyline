@@ -1,5 +1,12 @@
 # PartyLine repository instructions
 
+## After each revision
+
+- Test each completed revision, commit only the reviewed changes, and push the current branch to its GitHub upstream without waiting for a separate request. Verify the remote commit.
+- Rebuild the signed macOS app and DMG for each app revision. Verify both and report the commit and build version. Identify any differences between the pushed source and the installed release.
+- Keep recording and processing uninterrupted. Build separately while either is active and defer any app replacement or restart until PartyLine is idle.
+- Follow any explicit hold from Chad. If a check fails, fix it and retry, or report what remains blocked.
+
 ## Agent parity
 
 Agent parity is part of the definition of done.

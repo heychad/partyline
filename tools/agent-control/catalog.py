@@ -128,13 +128,13 @@ TOOLS = [
         action('ask', 'control', 'Ask recordings', {'question': string(2000,1), 'meeting_id': ID}, ['question']),
         action('cancel', 'control', 'Cancel recording answer', {'id': ID}, ['id']),
     ]),
-    tool('backup', 'Connect a private Google Drive account with human approval. Set drive_account to its verified email and folder to an empty string for Drive storage. The folder and all three unedited MP3s use the recording date and meeting title. Verify again to sync names. Local WAVs are removed only after verification. Status includes destination, combined_verified, and audio_filenames after verification. Use an empty drive_account to return to local recording. A desktop folder only receives edited copies. Poll status and retry with start.', [
+    tool('backup', 'Connect a private Google Drive account with human approval. Set drive_account to its verified email and folder to an empty string for Drive storage. The folder and all three unedited MP3s use the recording date and meeting title. Verify again to sync names. Automatic backup includes interrupted recordings and resumes on launch. Interrupted recordings and those with transcript gaps keep their original WAVs for recovery. Other recordings release WAVs after verification. Status includes destination, combined_verified, local_audio_retained, and audio_filenames. Use an empty drive_account to return to local recording. A desktop folder only receives edited copies. Poll status and retry with start.', [
         action('connect','control','Connect Google Drive in the browser'),
         action('settings', 'read', 'Read storage settings and the active Drive path'),
         action('configure', 'control', 'Change audio storage', {'automatic': BOOL, 'folder': string(4096), 'drive_account':string(320)}, ['automatic','folder']),
         action('choose_folder', 'control', 'Open backup folder chooser'),
-        action('status', 'read', 'Read backup progress'),
-        action('start', 'control', 'Back up recording', {'id': ID}, ['id']),
+        action('status', 'read', 'Read backup progress, verification, and retained audio'),
+        action('start', 'control', 'Back up or retry a stopped recording, including interrupted audio', {'id': ID}, ['id']),
     ]),
     tool('clients', 'Inspect the packaged local MCP bridge or configure Codex, Claude Code, or Claude Desktop. Setup preserves other client settings and requires a client restart or new chat. It does not change PartyLine agent access.', [
         action('status', 'read', 'Read MCP setup status'),

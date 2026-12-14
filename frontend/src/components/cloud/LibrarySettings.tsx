@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { X } from 'lucide-react';
 type Settings={automatic:boolean;folder:string|null;drive_account?:string|null;drive_path?:string};
-type Backup={meeting_id:string;title?:string;status:string;progress:number;destination:string|null;error:string|null};
+type Backup={meeting_id:string;local_audio_retained?:boolean;title?:string;status:string;progress:number;destination:string|null;error:string|null};
 export default function LibrarySettings({close}:{close:()=>void}) {
   const [settings,setSettings]=useState<Settings>({automatic:true,folder:null});const [backups,setBackups]=useState<Backup[]>([]);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
   const [account,setAccount]=useState('');
@@ -15,12 +15,12 @@ export default function LibrarySettings({close}:{close:()=>void}) {
     <h3>Google Drive backup</h3>
     {settings.drive_account ? <>
       <p className="cl-folder">{settings.drive_account} · {settings.drive_path || 'My Drive/PartyLine'}</p>
-      <p className="cl-field-hint">Each meeting folder has a combined MP3 and both original tracks. Drive files include unedited audio. PartyLine applies trims and redactions during playback and export.</p>
-      <label className="cl-check"><input type="checkbox" disabled={busy} checked={settings.automatic} onChange={e=>void run(async()=>{setSettings(await invoke('cloud_backup_configure',{automatic:e.target.checked,folder:null}));})}/> Move finished recordings to Drive automatically</label>
+      <p className="cl-field-hint">Each folder contains both unedited tracks and a combined MP3. Trims and redactions apply during playback and export. If recording or transcription is interrupted, PartyLine also keeps the local audio for recovery.</p>
+      <label className="cl-check"><input type="checkbox" disabled={busy} checked={settings.automatic} onChange={e=>void run(async()=>{setSettings(await invoke('cloud_backup_configure',{automatic:e.target.checked,folder:null}));})}/> Back up recordings to Drive automatically</label>
       <div className="cl-actions"><button className="cl-text-button" disabled={busy} onClick={connectDrive}>Reconnect Drive</button>
       <button className="cl-text-button" disabled={busy} onClick={()=>void run(async()=>{setSettings(await invoke('cloud_backup_configure',{automatic:false,folder:null,driveAccount:''}));setAccount('');})}>Keep new recordings on this Mac</button></div>
     </> : <>
-      <p className="cl-field-hint">Store a combined MP3 and both unedited tracks in {settings.drive_path || 'My Drive/PartyLine'}. PartyLine verifies all three MP3s before removing the local WAVs. MP3 compression is lossy. Playback needs internet.</p>
+      <p className="cl-field-hint">Store a combined MP3 and both unedited tracks in {settings.drive_path || 'My Drive/PartyLine'}. PartyLine verifies all three MP3s before removing local WAVs. Interrupted recordings keep their WAVs for recovery. MP3 compression is lossy. Drive playback needs internet.</p>
       {account ? <button className="cl-button" disabled={busy} onClick={()=>void run(async()=>{setSettings(await invoke('cloud_backup_configure',{automatic:true,folder:null,driveAccount:account}));})}>Use Drive for new recordings · {account}</button> :
       <button className="cl-button" disabled={busy} onClick={connectDrive}>Connect Google Drive</button>}
       <details open={!!settings.folder}><summary>Keep local WAVs and back up edited copies</summary>
@@ -31,7 +31,7 @@ export default function LibrarySettings({close}:{close:()=>void}) {
       </details>
     </>}
     {busy && <p role="status">Checking Google Drive…</p>}
-    <div className="cl-backup-list">{backups.map(b=><div key={b.meeting_id}><strong>{b.title || 'Recording'}</strong><br/><span>{b.status==='verified'?'Verified on Drive · local WAVs removed':b.status==='copied'?'Copied to Drive folder':b.status} {['copying','uploading','verifying'].includes(b.status)?`${b.progress}%`:''}</span>{b.error && <p className="cl-error">{b.error}</p>}{['failed','interrupted'].includes(b.status) && <button className="cl-text-button" onClick={()=>void run(async()=>{await invoke('cloud_backup_start',{id:b.meeting_id});})}>Retry backup</button>}</div>)}</div>
+    <div className="cl-backup-list">{backups.map(b=><div key={b.meeting_id}><strong>{b.title || 'Recording'}</strong><br/><span>{b.status==='verified'?(b.local_audio_retained?'Verified on Drive · local audio kept for recovery':'Verified on Drive'):b.status==='copied'?'Copied to Drive folder':b.status} {['copying','uploading','verifying'].includes(b.status)?`${b.progress}%`:''}</span>{b.error && <p className="cl-error">{b.error}</p>}{['failed','interrupted'].includes(b.status) && <button className="cl-text-button" onClick={()=>void run(async()=>{await invoke('cloud_backup_start',{id:b.meeting_id});})}>Retry backup</button>}</div>)}</div>
     <h3>Agent connections</h3><p className="cl-field-hint">Connect a client, then start a new chat there. PartyLine must be open; its saved agent access setting applies.</p>
     <div className="cl-client-buttons">{[['codex','Connect Codex'],['claude-code','Connect Claude Code'],['claude-desktop','Connect Claude Desktop']].map(([client,label])=><button key={client} className="cl-button" disabled={busy} onClick={()=>void run(async()=>{await invoke('cloud_client_setup',{client});setNotice(`${label.replace('Connect ','')} configured. Restart that client or start a new chat to load PartyLine.`);})}>{label}</button>)}</div>
     {error && <p className="cl-error" role="alert">{error}</p>}{notice && <p className="cl-success" role="status">{notice}</p>}

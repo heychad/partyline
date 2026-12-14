@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-type Backup = { meeting_id: string; status: string; combined_verified?: boolean; audio_filenames?: string[]; progress: number; error: string | null };
+type Backup = { meeting_id: string; status: string; combined_verified?: boolean; local_audio_retained?: boolean; audio_filenames?: string[]; progress: number; error: string | null };
 
 function backupLabel(backup: Backup | null) {
   switch (backup?.status) {
@@ -12,7 +12,9 @@ function backupLabel(backup: Backup | null) {
     case 'copying': return `Copying to Drive ${backup.progress}%`;
     case 'uploading': return 'Saving MP3s to Drive';
     case 'verifying': return 'Verifying Drive audio';
-    case 'verified': return backup.combined_verified ? 'On Drive · 3 MP3s' : 'On Drive · MP3';
+    case 'verified':
+      if (backup.local_audio_retained) return 'On Drive · local audio kept';
+      return backup.combined_verified ? 'On Drive · 3 MP3s' : 'On Drive · MP3';
     case 'copied': return 'Copied to Drive folder';
     case 'failed': return 'Drive backup failed';
     case 'interrupted': return 'Drive backup interrupted';

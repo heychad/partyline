@@ -730,6 +730,71 @@ fn read_at(folder: &Path, filename: &str) -> Result<Receipt, String> {
     }
     Ok(r)
 }
+// An interrupted recording may be the only usable source for recovery. Its
+// verified Drive copy must never be treated as permission to discard the WAVs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Originals {
+    Keep,
+    RemoveAfterVerification,
+}
+
+pub fn upload_policy(m: &super::model::Meeting, id: &str) -> Result<Originals, String> {
+    super::idle(m)?;
+    if m.deleted_at.is_some() {
+        return Err("Restore the recording before backing it up.".into());
+    }
+    if m.id != id || m.capture.recording {
+        return Err("Wait for recording to stop before backing up.".into());
+    }
+    match m.status.as_str() {
+        "interrupted" => Ok(Originals::Keep),
+        "complete" if m.recovery_needed => Ok(Originals::Keep),
+        "complete" => Ok(Originals::RemoveAfterVerification),
+        _ => Err("Wait for recording to stop before backing up.".into()),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    Stopped,
+    Startup,
+    Retry,
+}
+
+pub fn should_queue(
+    m: &super::model::Meeting,
+    folder: &Path,
+    trigger: Trigger,
+) -> bool {
+    let Some(id) = folder.file_name().and_then(|s| s.to_str()) else { return false };
+    let Ok(policy) = upload_policy(m, id) else { return false };
+    if trigger == Trigger::Retry {
+        // A crashed transfer can have a saved receipt but unfinished cleanup.
+        return true;
+    }
+    if folder.join(RECEIPT).exists() {
+        return false;
+    }
+    // Never sweep the old completed library into Drive on startup.
+    if trigger == Trigger::Startup && policy != Originals::Keep {
+        return false;
+    }
+    // Starting capture can fail before either device has written a sample.
+    // If only one track survived, queue it so preflight can show the error.
+    TRACKS.iter().any(|name| {
+        fs::symlink_metadata(folder.join(format!("{name}.wav")))
+            .is_ok_and(|m| m.is_file() && m.len() > 44)
+    })
+}
+
+pub fn has_local_audio(folder: &Path) -> bool {
+    TRACKS.iter().all(|name| {
+        let path = folder.join(format!("{name}.wav"));
+        fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && info(&path).is_ok()
+    })
+}
+
+
 pub fn prepare(
     folder: &Path,
     email: &str,
@@ -737,6 +802,9 @@ pub fn prepare(
     mut progress: impl FnMut(u8),
 ) -> Result<Receipt, String> {
     let meeting_id = id(folder)?;
+    if !folder.join(RECEIPT).try_exists().map_err(|_| MISMATCH)? && !has_local_audio(folder) {
+        return Err("Both audio tracks are needed for Drive. Check the saved audio before retrying. Local files kept.".into());
+    }
     verify_account(email)?;
     let tmp = scratch(folder)?;
     let saved = folder.join(RECEIPT).try_exists().map_err(|_| MISMATCH)?;
@@ -843,7 +911,7 @@ pub fn prepare(
     let mix_id = check_mix(&rows, &r, r.combined.as_ref().ok_or(MISMATCH)?)?;
     r.combined.as_mut().ok_or(MISMATCH)?.file_id = mix_id;
     // Persist all IDs before any names change. Keep the WAVs and the previous
-    // receipt until release() has checked the current recording under its lock.
+    // receipt until save_verified() has checked the current recording under its lock.
     if !pending && (!saved || read(folder)?.combined.is_none()) {
         super::atomic_json(&folder.join(PENDING), &r)?;
     }
@@ -858,7 +926,7 @@ pub fn prepare(
     Ok(r)
 }
 pub fn preview_mix(folder: &Path, target: &Path) -> Result<bool, String> {
-    if !folder.join(RECEIPT).is_file() {
+    if !folder.join(RECEIPT).is_file() || has_local_audio(folder) {
         return Ok(false);
     }
     let mut r = read(folder)?;
@@ -881,7 +949,7 @@ pub fn preview_mix(folder: &Path, target: &Path) -> Result<bool, String> {
 }
 
 // Only reached while holding the meeting and settings locks after a fresh online check.
-pub fn release(folder: &Path, r: &Receipt) -> Result<(), String> {
+pub fn save_verified(folder: &Path, r: &Receipt, originals: Originals) -> Result<(), String> {
     if id(folder)? != r.meeting_id || r.tracks.iter().any(|t| t.file_id.is_empty()) {
         return Err(MISMATCH.into());
     }
@@ -923,9 +991,11 @@ pub fn release(folder: &Path, r: &Receipt) -> Result<(), String> {
         }
     }
     let _ = fs::remove_file(folder.join("drive-folder.json"));
-    for path in paths {
-        fs::remove_file(path)
-            .map_err(|_| "Drive verified. Retry to remove remaining local audio.")?;
+    if originals == Originals::RemoveAfterVerification {
+        for path in paths {
+            fs::remove_file(path)
+                .map_err(|_| "Drive verified. Retry to remove remaining local audio.")?;
+        }
     }
     Ok(())
 }
@@ -937,7 +1007,7 @@ pub fn sources(folder: &Path, channel: &str) -> Result<Sources, String> {
     let needed = |i: usize| {
         channel == "both" || (i == 0 && channel == "me") || (i == 1 && channel == "remote")
     };
-    if !folder.join(RECEIPT).exists() {
+    if !folder.join(RECEIPT).exists() || has_local_audio(folder) {
         return Ok(Sources {
             folder: folder.to_owned(),
             _work: None,
@@ -1004,6 +1074,115 @@ mod tests {
             assert!(parse_location(&serde_json::to_vec(&v).unwrap()).is_err());
         }
     }
+    fn interrupted() -> (tempfile::TempDir, PathBuf, Receipt, super::super::model::Meeting) {
+        let (tmp, folder, mut r) = test_dir();
+        let mut m = super::super::model::Meeting::new("Workshop".into(), vec![]);
+        m.id = r.meeting_id.clone();
+        m.status = "interrupted".into();
+        for (i, name) in TRACKS.iter().enumerate() {
+            let wav = folder.join(format!("{name}.wav"));
+            let mut writer = hound::WavWriter::create(&wav, hound::WavSpec {
+                channels: 1, sample_rate: 48000, bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            }).unwrap();
+            for _ in 0..4800 {
+                writer.write_sample(123i16).unwrap();
+            }
+            writer.finalize().unwrap();
+            r.tracks[i].source = digest(&wav).unwrap();
+            r.tracks[i].frames = 4800;
+        }
+        r.combined.as_mut().unwrap().frames = 4800;
+        (tmp, folder, r, m)
+    }
+
+    #[test]
+    fn interrupted_audio_is_discovered_without_a_transfer_and_stays_available_offline() {
+        let (_tmp, dir, r, m) = interrupted();
+        let json = serde_json::to_vec(&m).unwrap();
+        fs::write(dir.join("meeting.json"), &json).unwrap();
+        assert!(should_queue(&m, &dir, Trigger::Stopped));
+        assert!(should_queue(&m, &dir, Trigger::Startup));
+        let mode = upload_policy(&m, &r.meeting_id).unwrap();
+        assert_eq!(mode, Originals::Keep);
+        super::super::atomic_json(&dir.join(PENDING), &r).unwrap();
+        assert!(should_queue(&m, &dir, Trigger::Retry));
+        save_verified(&dir, &r, mode).unwrap();
+        assert!(!dir.join(PENDING).exists());
+        assert_eq!(receipt_status(&dir), Some((r.folder_name.clone(), true)));
+        assert!(!should_queue(&m, &dir, Trigger::Startup));
+        assert!(!should_queue(&m, &dir, Trigger::Stopped));
+        assert!(should_queue(&m, &dir, Trigger::Retry));
+        save_verified(&dir, &r, mode).unwrap();
+        assert_eq!(fs::read(dir.join("meeting.json")).unwrap(), json);
+        assert!(has_local_audio(&dir));
+        for (i, name) in TRACKS.iter().enumerate() {
+            assert_eq!(digest(&dir.join(format!("{name}.wav"))).unwrap(), r.tracks[i].source);
+        }
+        for channel in ["both", "me", "remote"] {
+            assert_eq!(sources(&dir, channel).unwrap().folder, dir);
+        }
+        assert!(!preview_mix(&dir, &dir.join("preview.mp3")).unwrap());
+    }
+
+    #[test]
+    fn active_trashed_recovering_and_wrong_meetings_cannot_upload_or_retry() {
+        let (_tmp, dir, r, mut m) = interrupted();
+        let reject = |m: &super::super::model::Meeting| {
+            assert!(upload_policy(m, &r.meeting_id).is_err());
+            for trigger in [Trigger::Stopped, Trigger::Startup, Trigger::Retry] {
+                assert!(!should_queue(m, &dir, trigger));
+            }
+        };
+        for status in ["connecting", "recording", "paused", "finishing", "processing"] {
+            m.status = status.into();
+            reject(&m);
+        }
+        m.status = "interrupted".into();
+        m.capture.recording = true;
+        reject(&m);
+        m.capture.recording = false;
+        m.deleted_at = Some("today".into());
+        reject(&m);
+        m.deleted_at = None;
+        m.recovery.status = "running".into();
+        reject(&m);
+        m.recovery.status = "idle".into();
+        m.id = uuid::Uuid::new_v4().to_string();
+        reject(&m);
+    }
+
+    #[test]
+    fn completed_recordings_stay_opt_in_and_transcript_gaps_keep_the_originals() {
+        let (_tmp, dir, r, mut m) = interrupted();
+        m.status = "complete".into();
+        assert_eq!(upload_policy(&m, &m.id).unwrap(), Originals::RemoveAfterVerification);
+        assert!(should_queue(&m, &dir, Trigger::Stopped));
+        assert!(!should_queue(&m, &dir, Trigger::Startup));
+        m.recovery_needed = true;
+        assert!(should_queue(&m, &dir, Trigger::Stopped));
+        assert_eq!(upload_policy(&m, &m.id).unwrap(), Originals::Keep);
+        let mut bad = r.clone();
+        bad.combined = None;
+        assert!(save_verified(&dir, &bad, Originals::Keep).is_err());
+        assert!(!dir.join(RECEIPT).exists() && has_local_audio(&dir));
+        save_verified(&dir, &r, Originals::Keep).unwrap();
+        assert!(has_local_audio(&dir));
+    }
+
+    #[test]
+    fn missing_tracks_never_create_a_verified_backup() {
+        let (_tmp, dir, _, m) = interrupted();
+        fs::remove_file(dir.join("microphone.wav")).unwrap();
+        assert!(should_queue(&m, &dir, Trigger::Startup));
+        assert!(prepare(&dir, "test@example.com", "Title", |_| panic!())
+            .unwrap_err().contains("Both audio tracks"));
+        assert!(!dir.join(RECEIPT).exists() && dir.join("mac-audio.wav").exists());
+        fs::remove_file(dir.join("mac-audio.wav")).unwrap();
+        assert!(!should_queue(&m, &dir, Trigger::Startup));
+    }
+
+
     fn test_dir() -> (tempfile::TempDir, PathBuf, Receipt) {
         let tmp = tempfile::tempdir().unwrap();
         let meeting_id = uuid::Uuid::new_v4().to_string();
@@ -1127,7 +1306,7 @@ mod tests {
         super::super::atomic_json(&folder.join(PENDING), &r).unwrap();
         rows[0]["Name"] = json!("Arbitrary.mp3");
         assert!(audio_row(&rows, "", "microphone.mp3").is_err());
-        release(&folder, &r).unwrap();
+        save_verified(&folder, &r, Originals::RemoveAfterVerification).unwrap();
         assert!(!folder.join(PENDING).exists());
         assert_eq!(read(&folder).unwrap(), r);
         let base = meeting_name(&"字".repeat(250), "2026-12-14T14:00:00Z");
@@ -1167,11 +1346,11 @@ mod tests {
     fn no_partial_cleanup_on_modified_source_or_bad_receipt() {
         let (_tmp, dir, r) = test_dir();
         fs::write(dir.join("mac-audio.wav"), "modified").unwrap();
-        assert!(release(&dir, &r).is_err());
+        assert!(save_verified(&dir, &r, Originals::RemoveAfterVerification).is_err());
         assert!(dir.join("microphone.wav").exists() && !dir.join(RECEIPT).exists());
         fs::write(dir.join("mac-audio.wav"), "mac-audio").unwrap();
         fs::write(dir.join(RECEIPT), "corrupt").unwrap();
-        assert!(release(&dir, &r).is_err());
+        assert!(save_verified(&dir, &r, Originals::RemoveAfterVerification).is_err());
         assert!(dir.join("microphone.wav").exists() && dir.join("mac-audio.wav").exists());
     }
     #[test]
@@ -1180,10 +1359,10 @@ mod tests {
         fs::write(dir.join("meeting.json"), "saved").unwrap();
         fs::create_dir(dir.join("exports")).unwrap();
         fs::write(dir.join("exports/manual.wav"), "mine").unwrap();
-        release(&dir, &r).unwrap();
+        save_verified(&dir, &r, Originals::RemoveAfterVerification).unwrap();
         assert_eq!(read(&dir).unwrap(), r);
         fs::write(dir.join("microphone.wav"), "microphone").unwrap();
-        release(&dir, &r).unwrap();
+        save_verified(&dir, &r, Originals::RemoveAfterVerification).unwrap();
         assert!(!dir.join("microphone.wav").exists() && !dir.join("mac-audio.wav").exists());
         assert!(dir.join("exports/manual.wav").is_file() && dir.join("meeting.json").is_file());
     }
@@ -1268,7 +1447,7 @@ mod tests {
             match_remote(&wrong, &mut r.clone()).unwrap();
         }
         r.combined = None;
-        assert!(release(&folder, &r).is_err());
+        assert!(save_verified(&folder, &r, Originals::RemoveAfterVerification).is_err());
         assert!(folder.join("microphone.wav").is_file() && folder.join("mac-audio.wav").is_file());
         let mut legacy = serde_json::to_value(r).unwrap();
         for k in ["combined", "folder_id", "folder_name"] {

@@ -47,6 +47,8 @@ pub struct Backup {
     #[serde(default)]
     pub cloud_upload_verified: bool,
     #[serde(default)] pub combined_verified:bool,
+    #[serde(default)]
+    pub local_audio_retained: bool,
     #[serde(default)] pub audio_filenames:Vec<String>,
 }
 static RUNNING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -193,7 +195,9 @@ pub fn cloud_backup_status(app: AppHandle) -> Result<Value, String> {
                             Some("PartyLine closed during backup. Retry this recording.".into());
                     }
                     if state.drive_audio && super::safe_id(&state.meeting_id).is_ok() {
-                        if let Some((name,mixed))=drive_audio::receipt_status(&super::root(&app)?.join(&state.meeting_id)){
+                        let dir = super::root(&app)?.join(&state.meeting_id);
+                        state.local_audio_retained = state.cloud_upload_verified && drive_audio::has_local_audio(&dir);
+                        if let Some((name,mixed))=drive_audio::receipt_status(&dir){
                             state.destination=Some(format!("{}/{}",drive_audio::display_path(),name));
                             state.combined_verified=mixed && state.cloud_upload_verified;
                         }
@@ -204,12 +208,16 @@ pub fn cloud_backup_status(app: AppHandle) -> Result<Value, String> {
         }
     }
     Ok(
-        json!({"items":states,"sync_note":"Check combined_verified for the private mix and cloud_upload_verified for the original tracks. Copied refers to a local sync folder."}),
+        json!({"items":states,"sync_note":"Check combined_verified for the private mix and cloud_upload_verified for the original tracks. local_audio_retained means both original WAVs are still on this Mac. Copied refers to a local sync folder."}),
     )
 }
 #[tauri::command]
 pub async fn cloud_backup_start(app: AppHandle, id: String) -> Result<Value, String> {
     let config = settings(&app)?;
+    start(app, id, config).await
+}
+
+async fn start(app: AppHandle, id: String, config: Settings) -> Result<Value, String> {
     let direct = config.drive_account.is_some();
     let target = if direct {
         None
@@ -224,12 +232,16 @@ pub async fn cloud_backup_start(app: AppHandle, id: String) -> Result<Value, Str
     };
     let s = get(&app, &id).await?;
     let m = s.meeting.lock().await.clone();
-    library::idle(&m)?;
-    if m.deleted_at.is_some() {
-        return Err("Restore the recording before backing it up.".into());
-    }
-    if direct && (m.status != "complete" || m.recovery_needed || m.capture.recording) {
-        return Err("Finish or recover the recording before moving its audio.".into());
+    if direct {
+        drive_audio::upload_policy(&m, &id)?;
+        if !s.done.is_cancelled() {
+            return Err("Wait for the recording to finish saving.".into());
+        }
+    } else {
+        library::idle(&m)?;
+        if m.deleted_at.is_some() {
+            return Err("Restore the recording before backing it up.".into());
+        }
     }
     {
         let mut active = running().lock().unwrap();
@@ -246,7 +258,7 @@ pub async fn cloud_backup_start(app: AppHandle, id: String) -> Result<Value, Str
         error: None,
         edit_version: m.edit_version,
         drive_audio: direct,
-        cloud_upload_verified: false,combined_verified:false,audio_filenames:Vec::new(),
+        cloud_upload_verified: false,combined_verified:false,local_audio_retained:false,audio_filenames:Vec::new(),
     };
     if let Err(error) = publish(&app, &initial) {
         running().lock().unwrap().remove(&id);
@@ -259,14 +271,13 @@ pub async fn cloud_backup_start(app: AppHandle, id: String) -> Result<Value, Str
             if let Some(email)=config.drive_account.clone(){
                 let _slot=TRANSFER.acquire().await.map_err(|_|"Drive queue unavailable.")?;
                 if settings(&app)?!=config{return Err("Drive settings changed. Retry this recording.".into())}
-                {
-                    let current=s.meeting.lock().await;
-                    library::idle(&current)?;
-                    if current.deleted_at.is_some() || current.status!="complete" || current.recovery_needed || current.capture.recording || current.id!=id {
-                        return Err("Recording changed before upload. Review it and retry.".into());
-                    }
-                }
-                let base={let m=s.meeting.lock().await;drive_audio::meeting_name(&m.title,&m.created_at)};
+                let (base, originals) = {
+                    let current = s.meeting.lock().await;
+                    let policy = drive_audio::upload_policy(&current, &id)?;
+                    state.title = current.title.clone();
+                    state.edit_version = current.edit_version;
+                    (drive_audio::meeting_name(&current.title, &current.created_at), policy)
+                };
                 state.status="uploading".into();state.progress=1;state.destination=Some(format!("{}/{base}",drive_audio::display_path()));publish(&app,&state)?;
                 let (mut current,client,dir)=(state.clone(),app.clone(),s.folder.clone());
                 let receipt=tokio::task::spawn_blocking(move||drive_audio::prepare(&dir,&email,&base,|percent|{
@@ -275,18 +286,18 @@ pub async fn cloud_backup_start(app: AppHandle, id: String) -> Result<Value, Str
                 })).await.map_err(|_|"Drive upload was interrupted.")??;
                 let _write=s.write_lock.lock().await;
                 let m=s.meeting.lock().await;
-                library::idle(&m)?;
-                if m.deleted_at.is_some() || m.status!="complete" || m.recovery_needed || m.capture.recording || m.id!=id {
+                if drive_audio::upload_policy(&m, &id)? != originals || m.title != state.title {
                     return Err("Recording changed during upload. Local audio kept.".into());
                 }
                 state.destination=Some(format!("{}/{}",drive_audio::display_path(),receipt.directory()));
                 let names=receipt.filenames();
                 let mixed=receipt.has_mix();
                 let (client,dir)=(app.clone(),s.folder.clone());
-                tokio::task::spawn_blocking(move||{
+                state.local_audio_retained = tokio::task::spawn_blocking(move||{
                     let _lock=CONFIG.lock().unwrap();
                     if settings(&client)?!=config{return Err("Storage changed. Local audio kept.".into());}
-                    drive_audio::release(&dir,&receipt)
+                    drive_audio::save_verified(&dir, &receipt, originals)?;
+                    Ok::<_, String>(drive_audio::has_local_audio(&dir))
                 }).await.map_err(|_|"Could not finish Drive storage.")??;
                 state.cloud_upload_verified=true;
                 state.combined_verified=mixed;
@@ -343,78 +354,103 @@ fn safe_directory(path: &std::path::Path) -> Result<(), String> {
 }
 // A text edit must never opt an older recording into lossy conversion.
 pub async fn edited(app: AppHandle, id: String, renamed:bool) {
-    if renamed && settings(&app).is_ok_and(|s|s.automatic && s.drive_account.is_some()){
+    let Ok(config) = settings(&app) else { return };
+    if renamed && config.automatic && config.drive_account.is_some(){
         if let Ok(s)=get(&app,&id).await {
             if s.folder.join(drive_audio::RECEIPT).is_file(){
-                let _=cloud_backup_start(app,id).await;
+                let _ = start(app, id, config).await;
             }
         }
         return;
     }
-    if settings(&app).is_ok_and(|s| s.drive_account.is_none() && s.folder.is_some()) {
-        automatic(app, id).await;
+    if config.drive_account.is_none() && config.folder.is_some() {
+        schedule(app, id, config, drive_audio::Trigger::Stopped).await;
     }
 }
 pub async fn automatic(app: AppHandle, id: String) {
     let Ok(config) = settings(&app) else { return };
-    if !config.automatic
-        || (config.folder.is_none() && config.drive_account.is_none())
-        || running().lock().unwrap().contains(&id)
-    {
+    schedule(app, id, config, drive_audio::Trigger::Stopped).await;
+}
+
+async fn schedule(app: AppHandle, id: String, config: Settings, trigger: drive_audio::Trigger) {
+    if !config.automatic || running().lock().unwrap().contains(&id) {
         return;
     }
     let direct = config.drive_account.is_some();
+    let Ok(s) = get(&app, &id).await else { return };
     if direct {
-        let Ok(s) = get(&app, &id).await else { return };
-        let m = s.meeting.lock().await;
-        if m.deleted_at.is_some()
-            || m.status != "complete"
-            || m.recovery_needed
-            || s.folder.join(drive_audio::RECEIPT).exists()
-        {
+        // A live session owns its WAVs until capture and finalization have drained.
+        // get() marks only previously saved sessions done when restoring them.
+        if !s.done.is_cancelled() || !drive_audio::should_queue(&*s.meeting.lock().await, &s.folder, trigger) {
             return;
         }
+    } else if config.folder.is_none() || trigger != drive_audio::Trigger::Stopped {
+        return;
     }
-    if let Err(error) = cloud_backup_start(app.clone(), id.clone()).await {
+    if let Err(error) = start(app.clone(), id.clone(), config).await {
         if running().lock().unwrap().contains(&id) {
             return;
         }
-        let title = match get(&app, &id).await {
-            Ok(s) => s.meeting.lock().await.title.clone(),
-            Err(_) => String::new(),
-        };
+        let m = s.meeting.lock().await;
+        if m.deleted_at.is_some() {
+            return;
+        }
         let _ = publish(
             &app,
             &Backup {
                 meeting_id: id,
-                title,
+                title: m.title.clone(),
                 status: "failed".into(),
                 progress: 0,
                 destination: None,
                 error: Some(error),
-                edit_version: 0,
+                edit_version: m.edit_version,
                 drive_audio: direct,
-                cloud_upload_verified: false,combined_verified:false,audio_filenames:Vec::new(),
+                cloud_upload_verified: false,
+                combined_verified: false,
+                local_audio_retained: false,
+                audio_filenames: Vec::new(),
             },
         );
     }
 }
+
 pub fn resume(app: AppHandle) {
-    if !settings(&app).is_ok_and(|s| s.automatic && s.drive_account.is_some()) {
+    let Ok(config) = settings(&app) else { return };
+    if !config.automatic || config.drive_account.is_none() {
         return;
     }
     tauri::async_runtime::spawn(async move {
-        let Ok(list) = cloud_backup_status(app.clone()) else {
-            return;
-        };
-        for row in list["items"].as_array().into_iter().flatten() {
-            if row["drive_audio"] == true
-                && (row["status"] == "interrupted" || row["status"] == "failed")
-            {
-                if let Some(id) = row["meeting_id"].as_str() {
-                    let _ = cloud_backup_start(app.clone(), id.to_owned()).await;
-                }
+        let retries: HashSet<String> = cloud_backup_status(app.clone())
+            .ok()
+            .and_then(|v| v["items"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter(|row| row["drive_audio"] == true
+                && (row["status"] == "interrupted" || row["status"] == "failed"))
+            .filter_map(|row| row["meeting_id"].as_str().map(str::to_owned))
+            .collect();
+        // A crash before the first queued event leaves no backup-state row.
+        // Discover those meetings too, using get()'s normal crash recovery.
+        let Ok(root) = super::root(&app) else { return };
+        let Ok(mut dirs) = tokio::fs::read_dir(root).await else { return };
+        while let Ok(Some(dir)) = dirs.next_entry().await {
+            if !dir.file_type().await.is_ok_and(|t| t.is_dir()) {
+                continue;
             }
+            let id = dir.file_name().to_string_lossy().into_owned();
+            if super::safe_id(&id).is_err() {
+                continue;
+            }
+            if !settings(&app).is_ok_and(|current| current == config) {
+                break;
+            }
+            let trigger = if retries.contains(&id) {
+                drive_audio::Trigger::Retry
+            } else {
+                drive_audio::Trigger::Startup
+            };
+            schedule(app.clone(), id, config.clone(), trigger).await;
         }
     });
 }

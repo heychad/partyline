@@ -74,7 +74,7 @@ pub async fn cloud_audio(app: AppHandle, id: String, channel: String, playback: 
             if library::drive_audio::preview_mix(&folder,&mp3)? {return Ok::<_,String>((mp3,"drive_mix"));}
         }
         if !output.is_file(){library::render_audio(&snapshot,&folder,&source,&output)?;}
-        let origin=if folder.join(library::drive_audio::RECEIPT).exists(){"drive_tracks"}else{"local"};
+        let origin=if folder.join(library::drive_audio::RECEIPT).exists() && !library::drive_audio::has_local_audio(&folder) {"drive_tracks"}else{"local"};
         Ok((output,origin))
     }).await.map_err(|_|"Could not prepare playback audio.")??;
     Ok(json!({"meeting_id":id,"audio_source":audio_source,"playback_ticket":if temporary{Some(ticket)}else{None},"path":output,"channel":channel,"start":m.trim_start,"end":m.trim_end.unwrap_or(m.duration),"duration":m.trim_end.unwrap_or(m.duration)-m.trim_start,"edit_version":m.edit_version,"redacted":!m.redactions.is_empty()}))

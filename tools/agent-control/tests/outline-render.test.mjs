@@ -165,6 +165,9 @@ test('Drive status shows the verified filenames and only offers retry once the t
   assert.equal(status().children.join(''), 'On Drive · 3 MP3s');
   assert.deepEqual(status().props.title.split('\n'), names);
   assert.equal(action().props.children, 'Verify Drive audio');
+  act(() => rendered.update(show({...backup, local_audio_retained:true})));
+  assert.equal(status().children.join(''), 'On Drive · local audio kept');
+  assert.deepEqual(status().props.title.split('\n'), names);
   for (const phase of ['queued','uploading','verifying']) {
     act(() => rendered.update(show({status:phase})));
     assert.equal(action().props.disabled, true);
@@ -195,7 +198,7 @@ test('Drive settings require a separate opt-in, retain the account on pause, and
     globalThis.window = {crypto:globalThis.crypto};
     mockIPC((command, args) => {
       if (command === 'plugin:agent-control|permissions') return {access:'off', activity:[], error:null};
-      if (command === 'cloud_backup_status') return {items:[]};
+      if (command === 'cloud_backup_status') return {items:[{meeting_id:'recovered',status:'verified',local_audio_retained:true}]};
       if (command === 'cloud_backup_settings') return config;
       if (command === 'cloud_backup_connect') return {account};
       assert.equal(command, 'cloud_backup_configure');
@@ -205,6 +208,7 @@ test('Drive settings require a separate opt-in, retain the account on pause, and
     }, {shouldMockEvents:true});
     const button = text => app.root.findAllByType('button').find(b => b.children.join('') === text);
     await act(async () => { app = create(React.createElement(Settings, {close:()=>{}, connections:()=>{}, connected:true})); });
+    assert.match(JSON.stringify(app.toJSON()), /Verified on Drive · local audio kept for recovery/);
     await act(async () => button('Connect Google Drive').props.onClick());
     assert.deepEqual(changes, []);
     await act(async () => button('Use Drive for new recordings · ' + account).props.onClick());
