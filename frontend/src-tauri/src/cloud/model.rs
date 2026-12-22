@@ -156,8 +156,10 @@ impl Meeting {
         self.names.get(speaker).cloned().unwrap_or_else(|| {
             if speaker == "me" {
                 MICROPHONE_OWNER.into()
-            } else if speaker.ends_with(":PENDING") || speaker.ends_with(":UNKNOWN") {
+            } else if speaker.ends_with(":PENDING") {
                 "Identifying speaker".into()
+            } else if speaker.ends_with(":UNKNOWN") {
+                "Unknown speaker".into()
             } else {
                 let parts: Vec<_> = speaker.split(':').collect();
                 if parts.len() == 3 && parts[1].starts_with("recovered-") { return format!("Recovered speaker {}",parts[2]); }
@@ -238,37 +240,7 @@ impl Meeting {
         self.ordered_turns().into_iter().map(|t|self.turn_transcript(t)).filter(|text|!text.is_empty()).collect::<Vec<_>>().join("\n")
     }
     pub fn apply(&mut self, channel: &str, generation: u32, offset: f64, event: &Value) -> bool {
-        let kind = event["type"].as_str().unwrap_or("");
-        if kind == "SpeakerRevision" {
-            let mut changed = false;
-            if let Some(revisions) = event["revisions"].as_array() {
-                for r in revisions {
-                    let id = format!(
-                        "{channel}:{generation}:{}",
-                        r["turn_order"].as_u64().unwrap_or(0)
-                    );
-                    if let Some(t) = self.turns.get_mut(&id) {
-                        t.speaker = speaker_id(channel, generation, r["speaker_label"].as_str());
-                        if let Some(words) = r["words"].as_array() {
-                            for (old, new) in t.words.iter_mut().zip(words) {
-                                old.speaker = speaker_id(
-                                    channel,
-                                    generation,
-                                    new["speaker"].as_str().or(r["speaker_label"].as_str()),
-                                );
-                            }
-                        }
-                        changed = true;
-                    }
-                }
-            }
-            if changed {
-                self.revision += 1;
-                self.speaker_revision += 1;
-            }
-            return changed;
-        }
-        if kind != "Turn" {
+        if event["type"] != "Turn" {
             return false;
         }
         let text = event["transcript"].as_str().unwrap_or("").to_string();
@@ -278,6 +250,12 @@ impl Meeting {
         let order = event["turn_order"].as_u64().unwrap_or(0);
         let id = format!("{channel}:{generation}:{order}");
         let label = event["speaker_label"].as_str();
+        let final_text = event["end_of_turn"].as_bool().unwrap_or(false);
+        // Labels never change after a final turn, so PENDING there means unknown.
+        let unlabeled = if final_text { "UNKNOWN" } else { "PENDING" };
+        let speaker = |label: Option<&str>| {
+            speaker_id(channel, generation, label.filter(|l| *l != "PENDING").unwrap_or(unlabeled))
+        };
         let words: Vec<Word> = event["words"]
             .as_array()
             .into_iter()
@@ -286,10 +264,9 @@ impl Meeting {
                 text: w["text"].as_str().unwrap_or("").into(),
                 start: offset + w["start"].as_f64().unwrap_or(0.0) / 1000.0,
                 end: offset + w["end"].as_f64().unwrap_or(0.0) / 1000.0,
-                speaker: speaker_id(channel, generation, w["speaker"].as_str().or(label)),
+                speaker: speaker(w["speaker"].as_str().or(label)),
             })
             .collect();
-        let final_text = event["end_of_turn"].as_bool().unwrap_or(false);
         if self
             .turns
             .get(&id)
@@ -304,7 +281,7 @@ impl Meeting {
             text,
             start: words.first().map_or(offset, |w| w.start),
             end: words.last().map_or(offset, |w| w.end),
-            speaker: speaker_id(channel, generation, label),
+            speaker: speaker(label),
             final_text,
             words,
         };
@@ -328,11 +305,11 @@ pub fn stamp(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
     format!("{:02}:{:02}", s / 60, s % 60)
 }
-fn speaker_id(channel: &str, generation: u32, label: Option<&str>) -> String {
+fn speaker_id(channel: &str, generation: u32, label: &str) -> String {
     if channel == "me" {
         "me".into()
     } else {
-        format!("remote:{generation}:{}", label.unwrap_or("PENDING"))
+        format!("remote:{generation}:{label}")
     }
 }
 
@@ -341,17 +318,27 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn partials_replace_and_revisions_preserve_words() {
+    fn final_turns_replace_partials_and_keep_word_speakers() {
         let mut m = Meeting::new("Test".into(), vec![]);
         m.apply("remote",0,2.0,&json!({"type":"Turn","turn_order":1,"transcript":"Hello","end_of_turn":false,"words":[{"text":"Hello","start":0,"end":400}]}));
         assert_eq!(m.transcript(), "");
         m.apply("remote",0,2.0,&json!({"type":"Turn","turn_order":1,"transcript":"Hello there","speaker_label":"A","end_of_turn":true,"words":[{"text":"Hello","start":0,"end":400,"speaker":"A"},{"text":"there","start":500,"end":800,"speaker":"B"}]}));
         assert_eq!(m.turns.len(), 1);
         assert!(m.transcript().contains("Speaker B: there"));
-        m.apply("remote",0,2.0,&json!({"type":"SpeakerRevision","revisions":[{"turn_order":1,"speaker_label":"B","words":[{"speaker":"B","text":"MUST NOT REPLACE"},{"speaker":"B"}]}]}));
         m.names.insert("remote:0:B".into(), "Nicole".into());
-        assert_eq!(m.transcript(), "[00:02] Nicole: Hello there");
-        assert_eq!(m.speaker_revision, 1);
+        assert_eq!(m.transcript(), "[00:02] Speaker A: Hello\n[00:02] Nicole: there");
+    }
+    #[test]
+    fn unlabeled_speech_is_pending_until_the_turn_ends_then_unknown() {
+        let mut m = Meeting::new("Test".into(), vec![]);
+        let word = |text: &str, start: u32, speaker: &str| json!({"text":text,"start":start,"end":start+400,"speaker":speaker});
+        let turn = |done: bool| json!({"type":"Turn","turn_order":0,"transcript":"Yeah. Hello","speaker_label":if done {"A"} else {"PENDING"},
+            "end_of_turn":done,"words":[word("Yeah.",0,"PENDING"),word("Hello",1000,if done {"A"} else {"PENDING"})]});
+        m.apply("remote", 0, 0.0, &turn(false));
+        assert_eq!(m.display_name(&m.turns["remote:0:0"].speaker), "Identifying speaker");
+        m.apply("remote", 0, 0.0, &turn(true));
+        m.apply("me", 0, 5.0, &json!({"type":"Turn","turn_order":0,"transcript":"Hi","speaker_label":"PENDING","end_of_turn":true}));
+        assert_eq!(m.transcript(), "[00:00] Unknown speaker: Yeah.\n[00:01] Speaker A: Hello\n[00:05] Chad: Hi");
     }
     #[test]
     fn mic_identity_and_reconnect_identity_are_separate() {

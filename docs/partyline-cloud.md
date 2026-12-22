@@ -9,7 +9,7 @@ PartyLine sends two separate audio streams to AssemblyAI: your microphone is alw
 3. Use headphones, select your microphone, and choose **Start recording**. Allow microphone and Mac audio capture when macOS asks.
 4. Speak, then play a short conversation on your Mac. Check both audio meters. Your words should appear under ME; the other voices should appear as speakers.
 5. Click a speaker label above the transcript and confirm their name. The participant list supplies suggestions; it does not assign identities automatically.
-6. Check the notes, then choose **Stop**. PartyLine drains final transcript and speaker corrections before generating the final notes.
+6. Check the notes, then choose **Stop**. PartyLine waits for the final transcript before generating the final notes.
 
 Notes start after the first completed utterance. Further requests are spaced at least eight seconds apart, plus the time needed for the previous response. Text streams onto the screen as Terra returns it. Speaker corrections trigger a refresh. A failed request leaves the last successful notes intact.
 
@@ -31,7 +31,7 @@ A failed audio device or disk write stops recording and displays an error. If th
 
 ## Speaker names
 
-There is no fixed expected participant count. Remote voices appear as they are detected, up to the provider’s streaming diarization limit. Short utterances can remain unidentified, overlapping voices can be misassigned, and speaker labels can change as more speech arrives. Review consequential ownership or action items.
+There is no fixed expected participant count. Remote voices appear as they are detected, up to the provider’s streaming diarization limit. Short utterances can remain unidentified, and overlapping voices can be misassigned. Labels do not change after a turn ends, so correct them by renaming or merging speakers. Speech the provider could not attribute appears as Unknown speaker. Review consequential ownership or action items.
 
 Mac audio capture excludes Rogue Amoeba routing processes and eqMac, including virtual microphone outputs. Otherwise, a processed microphone can appear both as ME and as a remote speaker even with monitoring off. The filter is applied when a recording starts; rebuilding the app does not change an active recording.
 
@@ -39,7 +39,7 @@ A list of invitees only tells us who might be present. Screenshots and active-sp
 
 ## Provider configuration
 
-- [AssemblyAI streaming](https://www.assemblyai.com/docs/streaming/api-spec/streaming-websocket): `universal-3-6-pro`, balanced mode, continuous partials, 100 ms PCM frames. Remote diarization requests revisions every two minutes and receives final revisions at termination. No expected speaker count is sent.
+- [AssemblyAI streaming](https://www.assemblyai.com/docs/streaming/api-spec/streaming-websocket): `assemblyai-stt-3-7-realtime`, balanced mode, 100 ms PCM frames. Remote speaker labels are final when each turn ends; the model does not revise earlier labels. No expected speaker count is sent.
 - [Speaker labels](https://www.assemblyai.com/docs/streaming/label-speakers-and-separate-channels): microphone and Mac audio use separate sessions. Word-level speaker changes are preserved.
 - [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra): Responses API, `store: false`, streaming Markdown, no reasoning for live notes and low reasoning for final notes. Live updates use existing notes and new transcript when possible; corrected transcripts and final summaries use the full transcript.
 
@@ -47,4 +47,4 @@ No local model downloads are required. Earlier local recordings and settings are
 
 ## Verification
 
-Automated coverage includes partial replacement, word-level speaker revisions, confirmed names, reconnect identity separation, PCM conversion, UTF-8 SSE fragmentation, incomplete notes responses, and a local mock WebSocket test for authentication, audio frames, and termination draining. The first live check on November 13, 2026 confirmed AssemblyAI transcription from Mac audio and the microphone, plus Terra notes. It also exposed duplicated microphone audio from the virtual routing chain. The routing exclusion compiles and passes its regression test; its live verification requires restarting after the active meeting.
+Automated coverage includes partial replacement, word-level speaker labels, confirmed names, reconnect identity separation, PCM conversion, UTF-8 SSE fragmentation, incomplete notes responses, and a local mock WebSocket test for authentication, audio frames, and termination draining. The first live check on November 13, 2026 confirmed AssemblyAI transcription from Mac audio and the microphone, plus Terra notes. It also exposed duplicated microphone audio from the virtual routing chain. The routing exclusion compiles and passes its regression test; its live verification requires restarting after the active meeting.

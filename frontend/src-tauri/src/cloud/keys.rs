@@ -89,23 +89,12 @@ pub fn cloud_remove_key(provider: String) -> Result<KeyStatus, String> {
 #[tauri::command]
 pub async fn cloud_test_keys() -> Result<String, String> {
     let (a,o)=tokio::task::spawn_blocking(|| -> Result<_,String>{Ok((read("assemblyai")?,read("openai")?))}).await.map_err(|_|"Could not unlock connections.")??;
+    let socket = super::assembly::open(&a, true, &[]).await?;
+    super::assembly::terminate(socket).await;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|_| "Could not create connection.".to_string())?;
-    let r = client
-        .get("https://streaming.assemblyai.com/v3/token")
-        .query(&[("expires_in_seconds", "60")])
-        .header("Authorization", a)
-        .send()
-        .await
-        .map_err(|_| "Could not reach AssemblyAI. Check your connection.".to_string())?;
-    if !r.status().is_success() {
-        return Err(format!(
-            "AssemblyAI rejected the connection (HTTP {}). Check your API key and account credits.",
-            r.status().as_u16()
-        ));
-    }
     let r = client
         .get("https://api.openai.com/v1/models/gpt-6.1-terra")
         .bearer_auth(o)

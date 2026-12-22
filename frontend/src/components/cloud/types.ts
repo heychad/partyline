@@ -19,6 +19,7 @@ export function speakerName(m: Meeting, id: string): string {
   id=m.speaker_aliases?.[id]??id;
   if (id === 'me') return m.names.me && m.names.me !== 'ME' ? m.names.me : 'Chad';
   if (m.names[id]) return m.names[id];
+  if (id.endsWith(':UNKNOWN')) return 'Unknown speaker';
   if (pending(id)) return 'Identifying speaker…';
   const [, generation, label] = id.split(':');
   if(generation.startsWith('recovered-'))return `Recovered speaker ${label}`;

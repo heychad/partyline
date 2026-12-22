@@ -32,13 +32,11 @@ async fn open_at(
         let mut q = url.query_pairs_mut();
         q.append_pair("sample_rate", "48000")
             .append_pair("encoding", "pcm_s16le")
-            .append_pair("speech_model", "universal-3-6-pro")
+            .append_pair("speech_model", "assemblyai-stt-3-7-realtime")
             .append_pair("language_codes", &json!([super::DEFAULT_TRANSCRIPTION_LANGUAGE]).to_string())
-            .append_pair("mode", "balanced")
-            .append_pair("continuous_partials", "true");
+            .append_pair("mode", "balanced");
         if remote {
-            q.append_pair("speaker_labels", "true")
-                .append_pair("speaker_labels_revision_interval_ms", "120000");
+            q.append_pair("speaker_labels", "true");
         }
         if !participants.is_empty() {
             q.append_pair(
@@ -108,7 +106,7 @@ async fn consume(
     if event["type"] == "Error" || event.get("error").is_some() {
         return Err("AssemblyAI reported an error. Audio is still being saved locally.".into());
     }
-    let persist = event["end_of_turn"] == true || event["type"] == "SpeakerRevision";
+    let persist = event["end_of_turn"] == true;
     let changed = shared
         .meeting
         .lock()
@@ -249,8 +247,8 @@ where
                 Ok(Message::Close(_))|Err(_)=>break,_=>{}
             }
         }
-        Err("The transcription connection ended before final speaker corrections arrived. Review the saved transcript.".into())
-    }).await.map_err(|_|"Final speaker corrections timed out. Review the saved transcript.".to_string())?
+        Err("The transcription connection ended before the final words arrived. Review the saved transcript.".into())
+    }).await.map_err(|_|"The final words did not arrive in time. Review the saved transcript.".to_string())?
 }
 #[cfg(test)]
 mod tests {
@@ -266,6 +264,7 @@ mod tests {
                 |request: &tokio_tungstenite::tungstenite::handshake::server::Request, response| {
                     assert_eq!(request.headers()["Authorization"], "test-only-key");
                     let query = request.uri().query().unwrap();
+                    assert!(query.contains("speech_model=assemblyai-stt-3-7-realtime&"));
                     assert!(query.contains("speaker_labels=true"));
                     let language = url::form_urlencoded::parse(query.as_bytes())
                         .find(|(name, _)| name == "language_codes")
@@ -288,7 +287,6 @@ mod tests {
             assert!(matches!(end,Message::Text(t) if t.contains("Terminate")));
             for event in [
                 json!({"type":"Turn","end_of_turn":true}),
-                json!({"type":"SpeakerRevision","revisions":[]}),
                 json!({"type":"Termination"}),
             ] {
                 ws.send(Message::Text(event.to_string().into()))
@@ -318,7 +316,7 @@ mod tests {
         server.await.unwrap();
         assert_eq!(
             *seen.lock().await,
-            vec!["Turn", "SpeakerRevision", "Termination"]
+            vec!["Turn", "Termination"]
         );
     }
 }

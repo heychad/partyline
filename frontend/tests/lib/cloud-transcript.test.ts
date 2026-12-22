@@ -13,6 +13,7 @@ describe('cloud speaker rendering', () => {
     const m = meeting(); m.names['remote:0:A'] = 'Travis';
     expect(speakerName(m, 'remote:1:A')).toBe('Speaker A · connection 2');
     expect(speakerName(m, 'remote:0:PENDING')).toBe('Identifying speaker…');
+    expect(speakerName(m, 'remote:0:UNKNOWN')).toBe('Unknown speaker');
   });
   test('partial shows the current text without splitting unfinished word labels', () => {
     const m = meeting(); m.turns.a = { id: 'a', channel: 'remote', order: 0, text: 'Let us begin', start: 0, end: 1, speaker: 'remote:0:PENDING', final_text: false, words: [{ text: 'Let', start: 0, end: 1, speaker: 'remote:0:A' }] };
