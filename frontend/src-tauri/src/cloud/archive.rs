@@ -1,6 +1,8 @@
 //! The local recorder has no network, UI, or meeting-state dependencies.
 //! Samples are written on arrival. Only the disposable live-transcription copy
 //! can be dropped when its bounded queue is full.
+#[path = "echo.rs"]
+pub mod echo;
 use std::{
     fs::File,
     io::{self, BufWriter},
@@ -10,7 +12,7 @@ use std::{
 pub const RATE: u32 = 48_000;
 pub const FRAME: usize = 4_800;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Frame {
     pub pcm: Vec<u8>,
     pub start: f64,

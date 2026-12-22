@@ -6,7 +6,7 @@ PartyLine sends two separate audio streams to AssemblyAI: your microphone is alw
 
 1. Open **Connections**. Enter AssemblyAI and OpenAI API keys, then choose **Save & test**. Keys are stored in macOS Keychain and never returned to the web interface. The test checks AssemblyAI authentication and Terra model access; it does not run a paid transcription or notes request.
 2. Enter a meeting title. Optionally paste participant names from an invitation, separated by commas or newlines.
-3. Use headphones, select your microphone, and choose **Start recording**. Allow microphone and Mac audio capture when macOS asks.
+3. Select your microphone and choose **Start recording**. Allow microphone and Mac audio capture when macOS asks.
 4. Speak, then play a short conversation on your Mac. Check both audio meters. Your words should appear under ME; the other voices should appear as speakers.
 5. Click a speaker label above the transcript and confirm their name. The participant list supplies suggestions; it does not assign identities automatically.
 6. Check the notes, then choose **Stop**. PartyLine waits for the final transcript before generating the final notes.
@@ -24,6 +24,8 @@ Each meeting is stored under `~/Library/Application Support/com.heychad.partylin
 - `meeting.md`: created when exporting.
 
 Audio is written locally before it enters a bounded network queue. Connection failures appear in the recording view. The queue holds 60 seconds per channel. If it fills, up to two minutes of skipped audio is sent as silence, so the connection, speaker IDs, and later timestamps are kept. A longer gap or a lost connection reconnects. Reconnects use fresh speaker IDs so that a new “Speaker A” cannot inherit an earlier person’s name. If audio cannot be sent, the transcript may have gaps; local audio remains available. This version does not automatically retranscribe those gaps.
+
+If the call plays through speakers, the microphone also records the other people. PartyLine removes that echo from the copy of the microphone sent for transcription, both live and in Recover transcript. `microphone.wav` keeps the original audio, so playback and exports still contain the echo. Words can be lost when people talk at the same time over loud speakers; headphones avoid this. If the Mac audio is missing or unusable, Recover transcript sends the microphone as recorded.
 
 Pause stores and sends silence until resumed; it keeps the timeline and connections open. AssemblyAI continues billing an open session during a pause. Closing the window leaves recording active in the menu bar. Quitting stops capture and waits for final transcript and notes to be saved.
 

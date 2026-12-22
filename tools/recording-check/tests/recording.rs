@@ -1,4 +1,4 @@
-use partyline_recording_check::{Frame, Live, Track, RATE, FRAME, recover_wav};
+use partyline_recording_check::{echo::clean_file, Frame, Live, Track, RATE, FRAME, recover_wav};
 #[test]
 fn three_hours_survive_transcription_blackout_and_scheduling_stalls() {
     let dir=tempfile::tempdir().unwrap();
@@ -82,4 +82,47 @@ fn skipped_live_audio_becomes_silence_on_the_same_connection() {
     assert_eq!(stream(record("limit.wav",1300,50..1250)).len(),1);
     let sent=stream(record("long.wav",1300,50..1251));
     assert_eq!(sent.len(),2);assert_eq!(sent[1].0,125.1);assert_eq!(sent[1].1.len(),49*FRAME*2);
+}
+/// Speech-like noise: bursts of changing volume, different for each seed.
+fn voice(seed: u64, seconds: usize) -> Vec<f32> {
+    let mut state=seed;let mut low=0.0f32;let mut level=0.0f32;
+    (0..seconds*RATE as usize).map(|n|{
+        state^=state<<13;state^=state>>7;state^=state<<17;
+        if n%9_600==0 {level=(state%100) as f32/250.0;}
+        low+=0.2*((state%2_000) as f32/1_000.0-1.0-low);low*level
+    }).collect()
+}
+fn write(path: &std::path::Path, audio: &[f32]) {
+    let mut track=Track::create(path).unwrap();track.push(audio,|_|true).unwrap();track.finish(|_|true).unwrap();
+}
+fn power(path: &std::path::Path, seconds: std::ops::Range<u32>) -> f64 {
+    let mut wav=hound::WavReader::open(path).unwrap();wav.seek(seconds.start*RATE).unwrap();
+    let count=(seconds.end-seconds.start)*RATE;
+    10.0*(wav.samples::<i16>().take(count as usize).map(|s|(s.unwrap() as f64).powi(2)).sum::<f64>()/count as f64+1.0).log10()
+}
+#[test]
+fn speaker_echo_is_removed_and_the_user_is_kept() {
+    let dir=tempfile::tempdir().unwrap();let path=|name:&str|dir.path().join(name);
+    // The other person talks throughout. The user talks only from 20 to 30 seconds.
+    let mac=voice(11,30);let mut user=voice(29,30);user[..20*RATE as usize].fill(0.0);
+    write(&path("mac.wav"),&mac);
+    // The microphone can run behind or ahead of the Mac audio.
+    for shift in [-9_600i64,1_000,21_600] {
+        let microphone:Vec<f32>=(0..mac.len() as i64).map(|n|{
+            let heard=|delay:i64|mac.get((n-shift-delay) as usize).copied().unwrap_or(0.0);
+            user[n as usize]+0.3*heard(0)+0.1*heard(700)
+        }).collect();
+        write(&path("mic.wav"),&microphone);
+        clean_file(&path("mic.wav"),&path("mac.wav"),&path("clean.wav")).unwrap();
+        let removed=power(&path("mic.wav"),10..20)-power(&path("clean.wav"),10..20);
+        let lost=power(&path("mic.wav"),20..30)-power(&path("clean.wav"),20..30);
+        assert!(removed>20.0,"shift {shift}: removed {removed:.1} dB");
+        assert!(lost<6.0,"shift {shift}: lost {lost:.1} dB of the user");
+        assert_eq!(hound::WavReader::open(path("clean.wav")).unwrap().duration() as usize,mac.len());
+    }
+    // With headphones there is no echo, so the user must come through.
+    write(&path("mic.wav"),&user);
+    clean_file(&path("mic.wav"),&path("mac.wav"),&path("clean.wav")).unwrap();
+    let lost=power(&path("mic.wav"),20..30)-power(&path("clean.wav"),20..30);
+    assert!(lost<3.0,"headphones: lost {lost:.1} dB of the user");
 }

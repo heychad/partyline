@@ -91,14 +91,31 @@ async fn run(
             )
             .await;
             let dir=s.folder.clone();
-            let selected=ch.to_string();
-            let sources=tokio::task::spawn_blocking(move || super::library::drive_audio::sources(&dir,&selected))
+            // Cleaning the microphone also needs the Mac audio.
+            let selected=if *ch=="me" {"both"} else {*ch};
+            let sources=tokio::task::spawn_blocking(move || super::library::drive_audio::sources(&dir,selected))
                 .await.map_err(|_|"Could not load saved audio.")??;
-            let audio = sources.folder.join(name);
+            let mut audio = sources.folder.join(name);
             let repair = audio.clone();
             tokio::task::spawn_blocking(move || super::archive::recover_wav(&repair))
                 .await
                 .map_err(|_| "Audio recovery failed.")??;
+            let cleaned = tempfile::NamedTempFile::new().map_err(|_| "Could not prepare the saved audio. Check disk space.")?;
+            if *ch == "me" {
+                phase(&s, "Removing speaker echo", 10).await;
+                let (microphone, output) = (audio.clone(), cleaned.path().to_owned());
+                let mac_audio = sources.folder.join("mac-audio.wav");
+                let result = tokio::task::spawn_blocking(move || {
+                    super::archive::recover_wav(&mac_audio)?;
+                    super::archive::echo::clean_file(&microphone, &mac_audio, &output)
+                }).await.map_err(|_| "Audio recovery failed.")?;
+                // Without usable Mac audio, transcribe the microphone as recorded.
+                match result {
+                    Ok(()) => audio = cleaned.path().to_owned(),
+                    Err(e) => log::warn!("Recovery kept speaker echo: {e}"),
+                }
+                phase(&s, "Uploading microphone", 10).await;
+            }
             let file = tokio::fs::File::open(&audio)
                 .await
                 .map_err(|_| "Saved audio is missing.")?;

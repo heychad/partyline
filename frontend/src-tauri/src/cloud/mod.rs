@@ -305,17 +305,17 @@ async fn run(s: Arc<Shared>, microphone: Option<String>) {
     let result=async {
         let publisher=s.clone();tokio::spawn(async move {publisher.publisher().await});
         // 60 seconds of 100 ms frames per channel, about 6 MB each when full.
-        let (mt,mr)=mpsc::channel(600);let (rt,rr)=mpsc::channel(600);
+        let (mt,mr)=mpsc::channel(600);let (rt,rr)=mpsc::channel(600);let (et,er)=mpsc::channel(600);
         let stream=s.clone();
         let jobs=tokio::spawn(async move {
             let key=tokio::select!{_ = stream.stop.cancelled()=>return,r=tokio::task::spawn_blocking(||keys::read("assemblyai"))=>r.unwrap_or_else(|_|Err("Could not unlock AssemblyAI.".into()))};
-            match key {Ok(a)=>{tokio::join!(assembly::run(stream.clone(),"me",a.clone(),mr),assembly::run(stream.clone(),"remote",a,rr));},Err(e)=>{stream.meeting.lock().await.recovery_needed=true;stream.warning(format!("{e} Local audio continues; recover the transcript afterward.")).await;}}
+            match key {Ok(a)=>{tokio::join!(assembly::run(stream.clone(),"me",a.clone(),assembly::Source::microphone(mr,er)),assembly::run(stream.clone(),"remote",a,assembly::Source::mac_audio(rr)));},Err(e)=>{stream.meeting.lock().await.recovery_needed=true;stream.warning(format!("{e} Local audio continues; recover the transcript afterward.")).await;}}
         });
         let ns=s.clone();let njob=tokio::spawn(async move {
             let key=tokio::select!{_ = ns.audio_done.cancelled()=>return,r=tokio::task::spawn_blocking(||keys::read("openai"))=>r.unwrap_or_else(|_|Err("Could not unlock OpenAI.".into()))};
             match key {Ok(o)=>notes::run(ns,o).await,Err(e)=>{ns.meeting.lock().await.notes_error=Some(e);ns.publish(true).await;}}
         });
-        let result=capture::run(s.clone(),microphone,[mt,rt]).await;
+        let result=capture::run(s.clone(),microphone,[mt,rt],et).await;
         {
             let mut meeting = s.meeting.lock().await;
             meeting.status = "processing".into();

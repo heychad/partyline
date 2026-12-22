@@ -138,6 +138,8 @@ The maintenance review covers all current tool actions and public cloud commands
 
 The December 22 review covers background saves, the 60-second live queue, and silence for skipped audio. Commands, tool actions, permissions, and reported fields are unchanged. `live_skipped_seconds` and `recovery_needed` still report skipped audio.
 
+The December 22 echo review covers removing speaker echo from the microphone copy sent for transcription. It has no setting. Commands, tool actions, permissions, and reported fields are unchanged. Recovery reports the new phase `Removing speaker echo` in the interface and to agents.
+
 ## Verification
 
 Run without launching PartyLine, reading its saved meetings, accessing Keychain, or calling a provider:

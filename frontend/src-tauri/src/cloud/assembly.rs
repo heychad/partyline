@@ -10,7 +10,36 @@ use tokio_tungstenite::{
 };
 
 pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-use super::archive::{Frame, Live};
+use super::archive::{echo::Echo, Frame, Live};
+
+/// Live audio for one channel. The microphone is cleaned of speaker echo, which
+/// needs the Mac audio from the same moment.
+pub struct Source {
+    frames: mpsc::Receiver<Frame>,
+    echo: Option<(Echo, mpsc::Receiver<Frame>)>,
+    waiting: Option<Frame>,
+}
+impl Source {
+    pub fn mac_audio(frames: mpsc::Receiver<Frame>) -> Self {
+        Self { frames, echo: None, waiting: None }
+    }
+    pub fn microphone(frames: mpsc::Receiver<Frame>, mac_audio: mpsc::Receiver<Frame>) -> Self {
+        Self { frames, echo: Some((Echo::new(), mac_audio)), waiting: None }
+    }
+    /// `select!` can drop this at any await, so an unfinished frame stays in `waiting`.
+    async fn next(&mut self) -> Option<Frame> {
+        if self.waiting.is_none() {
+            self.waiting = self.frames.recv().await;
+        }
+        if let (Some((echo, mac_audio)), Some(frame)) = (&mut self.echo, &self.waiting) {
+            while !echo.ready(frame) {
+                echo.hear(mac_audio.recv().await);
+            }
+            return self.waiting.take().map(|frame| echo.clean(frame));
+        }
+        self.waiting.take()
+    }
+}
 pub async fn open(key: &str, remote: bool, participants: &[String]) -> Result<Socket, String> {
     open_at(
         "wss://streaming.assemblyai.com/v3/ws",
@@ -124,9 +153,9 @@ pub async fn run(
     shared: Arc<Shared>,
     channel: &'static str,
     key: String,
-    mut receiver: mpsc::Receiver<Frame>,
+    mut source: Source,
 ) {
-    let Some(mut socket) = reconnect(&shared, channel, &key, &receiver).await else {
+    let Some(mut socket) = reconnect(&shared, channel, &key, &source.frames).await else {
         return;
     };
     let mut connected_at = tokio::time::Instant::now();
@@ -139,7 +168,7 @@ pub async fn run(
     loop {
         let failed = tokio::select! {
             _=tokio::time::sleep_until(connected_at+Duration::from_secs(10_200))=>true,
-            frame=async { if let Some(frame)=pending.take(){Some(frame)}else{receiver.recv().await} }=>match frame {
+            frame=async { if let Some(frame)=pending.take(){Some(frame)}else{source.next().await} }=>match frame {
                 Some(frame)=>{
                     if first {offset=frame.start;expected=frame.start;first=false;}
                     let send=match frame.after(expected) {
@@ -175,7 +204,7 @@ pub async fn run(
         shared.warning(format!("{} transcription connection interrupted. Local audio continues; some live text may be missing.",if channel=="me"{"Microphone"}else{"Mac audio"})).await;
         shared.connection(channel, "Reconnecting").await;
         shared.meeting.lock().await.recovery_needed = true;
-        match reconnect(&shared, channel, &key, &receiver).await {
+        match reconnect(&shared, channel, &key, &source.frames).await {
             Some(ws) => {
                 socket = ws;
                 generation += 1;

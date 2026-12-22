@@ -27,6 +27,7 @@ async fn record(
     folder: PathBuf,
     microphone: Option<String>,
     senders: [mpsc::Sender<Frame>; 2],
+    reference: mpsc::Sender<Frame>,
     stop: CancellationToken,
     paused: Arc<AtomicBool>,
     health: watch::Sender<CaptureHealth>,
@@ -61,6 +62,13 @@ async fn record(
         }
     };
     let mut streams = [Some(mic_stream), Some(sys_stream)];
+    // Transcribing the microphone also needs the Mac audio, to remove speaker echo.
+    let live = |i: usize, frame: Frame| {
+        if i == 1 {
+            let _ = reference.try_send(frame.clone());
+        }
+        senders[i].try_send(frame).is_ok()
+    };
     let result=async {
         let mut tracks=[Track::create(&folder.join("microphone.wav"))?,Track::create(&folder.join("mac-audio.wav"))?];
         state.start_recording().map_err(|e|e.to_string())?;
@@ -78,9 +86,9 @@ async fn record(
                         // interval; preserve every received sample even after long stalls.
                         let beginning=(chunk.timestamp-chunk.data.len() as f64/RATE as f64).max(0.0);
                         let write=(|| {
-                            if beginning-tracks[i].duration()>0.25 {tracks[i].silence_until(beginning,|f|senders[i].try_send(f).is_ok())?;}
-                            if paused.load(Ordering::SeqCst) {let end=tracks[i].duration()+chunk.data.len() as f64/RATE as f64;tracks[i].silence_until(end,|f|senders[i].try_send(f).is_ok())}
-                            else {tracks[i].push(&chunk.data,|f|senders[i].try_send(f).is_ok())}
+                            if beginning-tracks[i].duration()>0.25 {tracks[i].silence_until(beginning,|f|live(i,f))?;}
+                            if paused.load(Ordering::SeqCst) {let end=tracks[i].duration()+chunk.data.len() as f64/RATE as f64;tracks[i].silence_until(end,|f|live(i,f))}
+                            else {tracks[i].push(&chunk.data,|f|live(i,f))}
                         })();
                         if let Err(e)=write {failure=Some(e);break;}
                     },None=>{failure=Some("The audio input channel closed. Captured audio is saved.".into());break;}
@@ -89,7 +97,7 @@ async fn record(
                     if !state.is_recording() || state.has_fatal_error() {failure=Some("An audio device stopped responding. Captured audio is saved; check your devices.".into());break;}
                     for i in 0..2 {
                         if last[i].elapsed()>Duration::from_millis(500) {
-                            if let Err(e)=tracks[i].silence_until(start.elapsed().as_secs_f64()-0.25,|f|senders[i].try_send(f).is_ok()){failure=Some(e);break;}
+                            if let Err(e)=tracks[i].silence_until(start.elapsed().as_secs_f64()-0.25,|f|live(i,f)){failure=Some(e);break;}
                         }
                     }
                     if checkpoint.elapsed()>=Duration::from_secs(2) {
@@ -106,12 +114,12 @@ async fn record(
         // is silence, including the tail, so privacy semantics remain unchanged.
         while let Ok(chunk)=rx.try_recv(){let i=if chunk.device_type==DeviceType::Microphone{0}else{1};if chunk.sample_rate==RATE {
             let samples=if paused.load(Ordering::SeqCst){vec![0.0;chunk.data.len()]}else{chunk.data};
-            if let Err(e)=tracks[i].push(&samples,|f|senders[i].try_send(f).is_ok()){failure=Some(e);break;}
+            if let Err(e)=tracks[i].push(&samples,|f|live(i,f)){failure=Some(e);break;}
         }}
         let end=tracks.iter().map(Track::duration).fold(start.elapsed().as_secs_f64(),f64::max);
-        for i in 0..2 {if let Err(e)=tracks[i].silence_until(end,|f|senders[i].try_send(f).is_ok()){failure=Some(e);}}
+        for i in 0..2 {if let Err(e)=tracks[i].silence_until(end,|f|live(i,f)){failure=Some(e);}}
         let mut report=health.borrow().clone(); report.recording=false; report.seconds=[tracks[0].duration(),tracks[1].duration()];report.live_skipped_seconds=[tracks[0].skipped_samples as f64/RATE as f64,tracks[1].skipped_samples as f64/RATE as f64];
-        for (i,t) in tracks.into_iter().enumerate(){if let Err(e)=t.finish(|f|senders[i].try_send(f).is_ok()){failure=Some(e);}}
+        for (i,t) in tracks.into_iter().enumerate(){if let Err(e)=t.finish(|f|live(i,f)){failure=Some(e);}}
         if failure.is_none(){report.durable_seconds=end;}report.updated_at=chrono::Utc::now().to_rfc3339();health.send_replace(report);
         failure.map_or(Ok(()),Err)
     }.await;
@@ -128,6 +136,7 @@ pub async fn run(
     shared: Arc<Shared>,
     microphone: Option<String>,
     senders: [mpsc::Sender<Frame>; 2],
+    reference: mpsc::Sender<Frame>,
 ) -> Result<(), String> {
     let (tx, mut rx) = watch::channel(CaptureHealth::default());
     let folder = shared.folder.clone();
@@ -138,7 +147,7 @@ pub async fn run(
             .enable_all()
             .build()
             .map_err(|_| "Could not start the audio recorder.".to_string())?
-            .block_on(record(folder, microphone, senders, stop, paused, tx))
+            .block_on(record(folder, microphone, senders, reference, stop, paused, tx))
     });
     let mut published = Instant::now() - Duration::from_secs(3);
     let mut started = false;
