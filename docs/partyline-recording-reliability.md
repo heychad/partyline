@@ -33,3 +33,16 @@ Shared-library tests cover recovery channel isolation and timestamp validation, 
 Limits: live input switching and hardware-device reconnection remain unsupported. No software can preserve new audio through a powered-off Mac, a disconnected source, or a full/unwritable disk. The WAV format supports more than three hours per channel at this sample rate; its approximately 12-hour file-size boundary has not been validated for continuous use. If a provider accepts a paid job but its acknowledgement is lost before the ID is saved, automatic resubmission could duplicate work, so the error asks for provider inspection before retrying.
 
 References: [AssemblyAI session termination and three-hour limit](https://www.assemblyai.com/docs/streaming/message-sequence), [file transcription and speaker labels](https://www.assemblyai.com/docs/pre-recorded-audio/label-speakers).
+
+# Stuck saves and speaker IDs, December 22, 2026
+
+A 77-minute recording kept all of its local audio, but live transcription reconnected during seven stalls of 13 to 27 seconds. Each remote reconnect started a new set of speaker IDs. The transcription loops waited for `meeting.json` to be written. When a write stuck, the 12-second live queue filled and dropped audio, and the gap forced a reconnect. Another process on the Mac froze at the same moments. What blocked both is unknown.
+
+- Transcription and capture now request a save and continue. One background task writes the latest state, so requests made during a stuck write collapse into one save. The final save still completes before the meeting is marked done.
+- A title, participant, or calendar edit during a recording no longer holds the meeting lock while it writes.
+- The live queue holds 60 seconds per channel instead of 12.
+- Skipped audio of up to 120 seconds is sent as silence on the same connection. Together with a full queue this stays below the [five minutes of buffered audio](https://www.assemblyai.com/docs/streaming/network-requirements) at which AssemblyAI closes a session. Skipped audio still sets `recovery_needed`.
+
+A harness ran the previous and new transcription and save code against a local WebSocket server while a named pipe blocked `fs::write` for 25 seconds. The previous code skipped 12.1 seconds per channel and reconnected. The new code skipped nothing and kept one connection. With the queue forced to overflow, 9 seconds of silence replaced the gap, and every later frame arrived at its correct time. The recorder test covers the silence and the 120-second limit.
+
+Limits: a lost connection, the renewal before the three-hour limit, or a gap over 120 seconds still creates new speaker IDs. Live text can lag after a stall because AssemblyAI processes a backlog at about 1.25 times real time. Whether AssemblyAI keeps the same speaker label across inserted silence has not been tested against the live service.

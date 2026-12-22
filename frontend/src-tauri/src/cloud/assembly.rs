@@ -10,7 +10,7 @@ use tokio_tungstenite::{
 };
 
 pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-use super::archive::Frame;
+use super::archive::{Frame, Live};
 pub async fn open(key: &str, remote: bool, participants: &[String]) -> Result<Socket, String> {
     open_at(
         "wss://streaming.assemblyai.com/v3/ws",
@@ -114,7 +114,7 @@ async fn consume(
         .await
         .apply(channel, generation, offset, &event);
     if changed {
-        shared.publish(persist).await;
+        shared.publish_soon(persist);
         if persist {
             shared.notes_wake.notify_one();
         }
@@ -143,15 +143,17 @@ pub async fn run(
             frame=async { if let Some(frame)=pending.take(){Some(frame)}else{receiver.recv().await} }=>match frame {
                 Some(frame)=>{
                     if first {offset=frame.start;expected=frame.start;first=false;}
-                    if (frame.start-expected).abs()>0.025 {
-                        // A dropped frame must not compress all later transcript timestamps.
-                        // Restart at the next retained frame with a fresh speaker namespace.
-                        pending=Some(frame);true
-                    } else {
-                        expected=frame.start + frame.pcm.len() as f64 / 96_000.0;
-                        match timeout(Duration::from_secs(5),socket.send(Message::Binary(frame.pcm.into()))).await {
-                            Ok(Ok(_))=>false,_=>true
+                    let send=match frame.after(expected) {
+                        Live::Send(frame)=>Some(frame),
+                        Live::Fill{silence,next}=>{pending=Some(next);Some(silence)}
+                        Live::Restart(frame)=>{pending=Some(frame);None}
+                    };
+                    match send {
+                        Some(frame)=>{
+                            expected=frame.end();
+                            !matches!(timeout(Duration::from_secs(5),socket.send(Message::Binary(frame.pcm.into()))).await,Ok(Ok(_)))
                         }
+                        None=>true,
                     }
                 }
                 None=>{

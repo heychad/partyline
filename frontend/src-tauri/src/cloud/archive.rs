@@ -16,6 +16,39 @@ pub struct Frame {
     pub start: f64,
 }
 
+/// Longest gap filled with silence. With a full live queue this stays under the
+/// five minutes of waiting audio at which AssemblyAI closes the connection.
+const MAX_FILL_SECONDS: f64 = 120.0;
+
+/// What to do with the next live frame, given where the last one ended.
+#[derive(Debug)]
+pub enum Live {
+    Send(Frame),
+    /// Send the silence, then offer the frame again.
+    Fill { silence: Frame, next: Frame },
+    /// The timeline cannot be continued. Start a new connection at this frame.
+    Restart(Frame),
+}
+impl Frame {
+    pub fn end(&self) -> f64 {
+        self.start + self.pcm.len() as f64 / (RATE as f64 * 2.0)
+    }
+    /// Skipped audio must not compress later timestamps. Silence keeps them
+    /// correct and keeps the connection, which owns the speaker labels.
+    pub fn after(self, expected: f64) -> Live {
+        let gap = self.start - expected;
+        if gap.abs() <= 0.025 {
+            Live::Send(self)
+        } else if gap > 0.0 && gap <= MAX_FILL_SECONDS {
+            let samples = ((gap * RATE as f64).round() as usize).min(FRAME);
+            let silence = Frame { pcm: vec![0; samples * 2], start: expected };
+            Live::Fill { silence, next: self }
+        } else {
+            Live::Restart(self)
+        }
+    }
+}
+
 pub fn pcm(samples: &[f32]) -> Vec<u8> {
     samples
         .iter()

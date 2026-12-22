@@ -23,7 +23,7 @@ Each meeting is stored under `~/Library/Application Support/com.heychad.partylin
 - `microphone.wav` and `mac-audio.wav`: separate 48 kHz mono recordings. WAV headers are flushed every two seconds.
 - `meeting.md`: created when exporting.
 
-Audio is written locally before it enters a bounded network queue. Connection failures appear in the recording view. Reconnects use fresh speaker IDs so that a new “Speaker A” cannot inherit an earlier person’s name. If audio cannot be sent, the transcript may have gaps; local audio remains available. This version does not automatically retranscribe those gaps.
+Audio is written locally before it enters a bounded network queue. Connection failures appear in the recording view. The queue holds 60 seconds per channel. If it fills, up to two minutes of skipped audio is sent as silence, so the connection, speaker IDs, and later timestamps are kept. A longer gap or a lost connection reconnects. Reconnects use fresh speaker IDs so that a new “Speaker A” cannot inherit an earlier person’s name. If audio cannot be sent, the transcript may have gaps; local audio remains available. This version does not automatically retranscribe those gaps.
 
 Pause stores and sends silence until resumed; it keeps the timeline and connections open. AssemblyAI continues billing an open session during a pause. Closing the window leaves recording active in the menu bar. Quitting stops capture and waits for final transcript and notes to be saved.
 

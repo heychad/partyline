@@ -37,6 +37,8 @@ pub struct Shared {
     folder: PathBuf,
     meeting: Mutex<Meeting>,
     write_lock: Mutex<()>,
+    publish_wake: Notify,
+    publish_save: AtomicBool,
     stop: CancellationToken,
     audio_done: CancellationToken,
     done: CancellationToken,
@@ -54,6 +56,8 @@ impl Shared {
             folder,
             meeting: Mutex::new(meeting),
             write_lock: Mutex::new(()),
+            publish_wake: Notify::new(),
+            publish_save: AtomicBool::new(false),
             stop: CancellationToken::new(),
             audio_done: CancellationToken::new(),
             done: CancellationToken::new(),
@@ -63,6 +67,22 @@ impl Shared {
             force_notes: AtomicBool::new(false),
             recovery_cancel: Mutex::new(None),
         })
+    }
+    /// Request a publish without waiting for it. Live audio and transcription use
+    /// this, so a stuck disk write cannot hold them up. Requests made during a
+    /// write collapse into one publish of the latest state.
+    fn publish_soon(&self, persist: bool) {
+        if persist {
+            self.publish_save.store(true, Ordering::SeqCst);
+        }
+        self.publish_wake.notify_one();
+    }
+    /// Serves `publish_soon` until transcription ends. `run` then saves the final state itself.
+    async fn publisher(&self) {
+        loop {
+            tokio::select! {_ = self.audio_done.cancelled()=>return,_ = self.publish_wake.notified()=>{}}
+            self.publish(self.publish_save.swap(false, Ordering::SeqCst)).await;
+        }
     }
     async fn publish(&self, persist: bool) {
         // Serialize publication too: a slow disk write must not publish an older snapshot last.
@@ -102,7 +122,7 @@ impl Shared {
                 m.errors.push(error);
             }
         }
-        self.publish(true).await;
+        self.publish_soon(true);
     }
     async fn connection(&self, channel: &str, status: &str) {
         self.meeting
@@ -110,7 +130,7 @@ impl Shared {
             .await
             .connection
             .insert(channel.into(), status.into());
-        self.publish(false).await;
+        self.publish_soon(false);
     }
 }
 fn root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -277,7 +297,9 @@ pub async fn cloud_start(
 }
 async fn run(s: Arc<Shared>, microphone: Option<String>) {
     let result=async {
-        let (mt,mr)=mpsc::channel(120);let (rt,rr)=mpsc::channel(120);
+        let publisher=s.clone();tokio::spawn(async move {publisher.publisher().await});
+        // 60 seconds of 100 ms frames per channel, about 6 MB each when full.
+        let (mt,mr)=mpsc::channel(600);let (rt,rr)=mpsc::channel(600);
         let stream=s.clone();
         let jobs=tokio::spawn(async move {
             let key=tokio::select!{_ = stream.stop.cancelled()=>return,r=tokio::task::spawn_blocking(||keys::read("assemblyai"))=>r.unwrap_or_else(|_|Err("Could not unlock AssemblyAI.".into()))};

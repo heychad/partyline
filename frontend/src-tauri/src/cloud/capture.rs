@@ -176,7 +176,7 @@ pub async fn run(
         }
         let _=shared.app.emit("cloud-levels",serde_json::json!({"id":shared.id,"me":h.levels[0],"remote":h.levels[1],"duration":h.seconds[0].max(h.seconds[1]),"capture":h}));
         if published.elapsed() >= Duration::from_secs(2) || !h.recording {
-            shared.publish(true).await;
+            shared.publish_soon(true);
             published = Instant::now();
         }
     }

@@ -32,10 +32,16 @@ pub async fn cloud_edit(app: AppHandle, id: String, expected_version: u64, edit:
         Some(s.notes_lock.try_lock().map_err(|_| "Wait for notes to finish, then save your edit.")?)
     };
     let _write = s.write_lock.lock().await;
-    let mut current = s.meeting.lock().await;
+    let current = s.meeting.lock().await;
     let folder = s.folder.clone(); let snapshot = current.clone();
-    let next = tokio::task::spawn_blocking(move || library::save_edit(&folder, &snapshot, expected_version, &edit))
+    // Transcription needs this lock during a recording, so release it for the write.
+    let live = ["connecting", "recording", "paused"].contains(&current.status.as_str());
+    let held = (!live).then_some(current);
+    let (mut next, edit) = tokio::task::spawn_blocking(move || library::save_edit(&folder, &snapshot, expected_version, &edit).map(|next| (next, edit)))
         .await.map_err(|_| "The edit could not finish. Reload the meeting.")??;
+    let mut current = match held { Some(current) => current, None => s.meeting.lock().await };
+    // Keep turns that arrived during the write. The recording's next save includes them.
+    if live { next = library::edited(&current, expected_version, &edit)?; }
     let renamed=current.title!=next.title;
     *current = next.clone();
     let _ = app.emit("cloud-meeting", &next);

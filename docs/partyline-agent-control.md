@@ -130,6 +130,8 @@ These are complementary checks: source matching catches inventory drift; behavio
 
 The maintenance review covers all current tool actions and public cloud commands. The November 14 update adds persistent human-controlled grants, matching UI/tool descriptions, and restart, revocation, invalid-file, and failed-save tests. Tool action names and required permission levels are unchanged.
 
+The December 22 review covers background saves, the 60-second live queue, and silence for skipped audio. Commands, tool actions, permissions, and reported fields are unchanged. `live_skipped_seconds` and `recovery_needed` still report skipped audio.
+
 ## Verification
 
 Run without launching PartyLine, reading its saved meetings, accessing Keychain, or calling a provider:
