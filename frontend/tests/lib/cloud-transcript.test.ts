@@ -7,7 +7,7 @@ describe('cloud speaker rendering', () => {
     m.turns.remote = { id: 'remote:0:0', channel: 'remote', order: 0, text: 'Hello. Hi!', start: 2, end: 4, speaker: 'remote:0:A', final_text: true, words: [{ text: 'Hello.', start: 2, end: 3, speaker: 'remote:0:A' }, { text: 'Hi!', start: 3, end: 4, speaker: 'remote:0:B' }] };
     m.turns.me = { id: 'me:0:0', channel: 'me', order: 0, text: 'Welcome.', start: 1, end: 2, speaker: 'me', final_text: true, words: [] };
     const rows = transcriptRows(m); expect(rows.map(r => r.text)).toEqual(['Welcome.', 'Hello.', 'Hi!']);
-    expect(speakerName(m, rows[2].speaker)).toBe('Nicole'); expect(speakerName(m, rows[0].speaker)).toBe('ME');
+    expect(speakerName(m, rows[2].speaker)).toBe('Nicole'); expect(speakerName(m, rows[0].speaker)).toBe('Chad');
   });
   test('reconnected A does not inherit the earlier A’s confirmed name', () => {
     const m = meeting(); m.names['remote:0:A'] = 'Travis';

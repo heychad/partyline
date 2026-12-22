@@ -44,6 +44,9 @@ pub async fn cloud_edit(app: AppHandle, id: String, expected_version: u64, edit:
     if live { next = library::edited(&current, expected_version, &edit)?; }
     let renamed=current.title!=next.title;
     *current = next.clone();
+    if ["complete", "interrupted"].contains(&next.status.as_str()) {
+        super::searchable_archive::changed(app.clone());
+    }
     let _ = app.emit("cloud-meeting", &next);
     let _ = app.emit("cloud-library", json!({"id":id,"edit_version":next.edit_version}));
     let backup_app=app.clone();let backup_id=id.clone();
@@ -87,7 +90,10 @@ pub async fn cloud_audio(app: AppHandle, id: String, channel: String, playback: 
 }
 
 pub async fn copy(text: &str) -> Result<(), String> {
-    let mut child=tokio::process::Command::new("/usr/bin/pbcopy").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|_| "Could not open the clipboard.")?;
+    // A Finder-launched app can inherit the C locale, which pbcopy interprets as MacRoman.
+    let mut child=tokio::process::Command::new("/usr/bin/pbcopy")
+        .env("LC_ALL", "en_US.UTF-8")
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|_| "Could not open the clipboard.")?;
     let mut input=child.stdin.take().ok_or("Clipboard input unavailable.")?;
     input.write_all(text.as_bytes()).await.map_err(|_| "Could not copy to the clipboard.")?;drop(input);
     if !child.wait().await.map_err(|_| "Clipboard copy failed.")?.success() { return Err("Clipboard copy failed.".into()); }
@@ -100,6 +106,9 @@ pub async fn cloud_share(app: AppHandle, id: String, content: String, format: St
     let _write=s.write_lock.lock().await;
     let m=s.meeting.lock().await.clone();
     let text=library::export_text(&m,&content,&format)?;
+    if clipboard && content == "transcript" && text.trim().is_empty() {
+        return Err("No transcript text is available to copy.".into());
+    }
     let folder=s.folder.join("exports");
     tokio::fs::create_dir_all(&folder).await.map_err(|_| "Could not create the exports folder.")?;
     let path=folder.join(format!("{}-{}.{}",content,m.edit_version,if format=="markdown"{"md"}else{"txt"}));

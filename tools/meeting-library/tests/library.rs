@@ -26,11 +26,30 @@ fn redactions_filter_search_and_text_and_block_old_notes() {
  let restored=lib::edited(&m,1,&Edit::Unredact{redaction_id:m.redactions[0].id.clone()}).unwrap();assert!(restored.transcript().contains("secret"));
 }
 #[test]
+fn markdown_transcript_keeps_timestamps_and_blank_lines_without_formatting_spoken_text() {
+ let mut m=meeting();
+ let mut turn=m.turns["me:0:0"].clone();
+ turn.id="me:0:1".into();turn.start=3.0;turn.end=4.0;turn.words.clear();
+ turn.text="Symbols: *star* [note] <tag>".into();
+ m.turns.insert(turn.id.clone(),turn);
+ let m=lib::edited(&m,0,&Edit::Redact{start:1.0,end:2.0}).unwrap();
+ let markdown=lib::export_text(&m,"transcript","markdown").unwrap();
+ assert_eq!(markdown, r"**Chad · 00:00:** Public
+
+**Chad · 00:02:** after
+
+**Chad · 00:03:** Symbols: \*star\* \[note\] \<tag\>");
+ assert_eq!(lib::export_text(&m,"transcript","text").unwrap(),
+    "[00:00] Chad: Public\n[00:02] Chad: after\n[00:03] Chad: Symbols: *star* [note] <tag>");
+ let fully_redacted=lib::edited(&m,1,&Edit::Redact{start:0.0,end:4.0}).unwrap();
+ assert!(lib::export_text(&fully_redacted,"transcript","markdown").unwrap().is_empty());
+}
+#[test]
 fn trim_excludes_partial_words_and_edit_discards_stale_word_alignment() {
  let m=lib::edited(&meeting(),0,&Edit::Trim{start:0.5,end:2.5}).unwrap();
- assert_eq!(m.transcript(),"[00:01] ME: secret");
+ assert_eq!(m.transcript(),"[00:01] Chad: secret");
  let changed=lib::edited(&meeting(),0,&Edit::Transcript{turn_id:"me:0:0".into(),text:"Corrected phrase".into(),start:None,end:None}).unwrap();
- assert!(changed.turns["me:0:0"].words.is_empty());assert_eq!(changed.transcript(),"[00:00] ME: Corrected phrase");
+ assert!(changed.turns["me:0:0"].words.is_empty());assert_eq!(changed.transcript(),"[00:00] Chad: Corrected phrase");
 }
 #[test]
 fn trash_is_recoverable_and_cannot_be_shared_or_edited() {
@@ -72,7 +91,7 @@ fn editing_one_speaker_preserves_other_speakers_and_rejects_ambiguous_replacemen
  let mut m=meeting();m.turns.get_mut("me:0:0").unwrap().words[2].speaker="remote:0:A".into();
  assert!(lib::edited(&m,0,&Edit::Transcript{turn_id:"me:0:0".into(),text:"Changed all".into(),start:None,end:None}).is_err());
  let updated=lib::edited(&m,0,&Edit::Transcript{turn_id:"me:0:0".into(),text:"Corrected first speaker".into(),start:Some(0.0),end:Some(2.0)}).unwrap();
- assert!(updated.transcript().contains("ME: Corrected first speaker"));assert!(updated.transcript().contains("Speaker A: after"));
+ assert!(updated.transcript().contains("Chad: Corrected first speaker"));assert!(updated.transcript().contains("Speaker A: after"));
  assert_eq!(updated.turns["me:0:0"].words[1].start,2.0);
 }
 
@@ -107,7 +126,7 @@ fn live_merges_apply_to_future_turns_preserve_names_and_undo() {
  assert!(m.transcript().contains("Chad: Later"));
  assert_eq!(m.turns["remote:0:5"].speaker,"remote:0:B");
  assert!(m.merge_speakers(&["remote:0:C".into()],"remote:0:A",0).is_err());
- m.merge_speakers(&["remote:0:A".into()],"me",1).unwrap();assert_eq!(m.display_name("remote:0:B"),"ME");
+ m.merge_speakers(&["remote:0:A".into()],"me",1).unwrap();assert_eq!(m.display_name("remote:0:B"),"Chad");
  m.undo_merge(2).unwrap();assert_eq!(m.display_name("remote:0:B"),"Chad");assert!(m.undo_merge(3).is_err());
  assert!(m.merge_speakers(&["me".into()],"remote:0:C",3).is_err());
  let roundtrip:Meeting=serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();assert_eq!(roundtrip.display_name("remote:0:B"),"Chad");
@@ -124,8 +143,18 @@ fn recovery_changes_only_selected_channel_and_rejects_invalid_results() {
 }
 #[test]
 fn preference_updates_validate_and_preserve_unrelated_settings() {
- use lib::model::WorkspacePreferences;
- let p=WorkspacePreferences::default();assert_eq!(p.notes_seconds,120);
+ use lib::model::{NotesLength, WorkspacePreferences};
+ let p=WorkspacePreferences::default();assert_eq!(p.notes_seconds,300);
+ assert_eq!(p.notes_length,NotesLength::Balanced);
+ let old:WorkspacePreferences=serde_json::from_value(serde_json::json!({"notes_seconds":120,"sidebar_width":350})).unwrap();
+ let old=old.migrate_legacy_interval();
+ assert_eq!(old.notes_seconds,180);
+ assert_eq!(old.sidebar_width,350);
+ assert_eq!(old.notes_length,NotesLength::Balanced);
+ old.validate().unwrap();
+ let longer=p.patched(serde_json::json!({"notes_seconds":600,"notes_length":"detailed"})).unwrap();
+ assert_eq!(longer.notes_length,NotesLength::Detailed);
+ assert_eq!(longer.notes_seconds,600);
  for (alias,stored) in [("standard","balanced"),("extended","detailed"),("brief","brief")] {
   let canonical=p.patched(serde_json::json!({"notes_length":alias})).unwrap();
   assert_eq!(serde_json::to_value(canonical).unwrap()["notes_length"],stored);
@@ -133,6 +162,29 @@ fn preference_updates_validate_and_preserve_unrelated_settings() {
  let p=p.patched(serde_json::json!({"notes_seconds":0,"sidebar_width":350,"sidebar_visible":false})).unwrap();assert_eq!(p.notes_seconds,0);assert!(!p.sidebar_visible);assert!(p.notes_visible);
  for patch in [serde_json::json!({"notes_seconds":1}),serde_json::json!({"transcript_percent":100}),serde_json::json!({"chat_width":100}),serde_json::json!({"api_key":"no"})] {assert!(p.patched(patch).is_err());}
  let copy:WorkspacePreferences=serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();assert_eq!(copy.sidebar_width,350);
+}
+#[test]
+fn automatic_notes_wait_for_new_content_and_manual_notes_only_run_on_request() {
+ use lib::model::WorkspacePreferences;
+ use std::time::Duration;
+
+ let settings = WorkspacePreferences::default();
+ let first_turn = None;
+ assert!(settings.live_notes_due(true, false, first_turn));
+ assert!(!settings.live_notes_due(false, false, first_turn));
+ assert!(settings.final_notes_due(false));
+
+ for seconds in [60, 180, 300, 600] {
+    let prefs = settings.patched(serde_json::json!({"notes_seconds":seconds})).unwrap();
+    assert!(!prefs.live_notes_due(true, false, Some(Duration::from_secs(seconds - 1))));
+    assert!(prefs.live_notes_due(true, false, Some(Duration::from_secs(seconds))));
+ }
+ let manual = settings.patched(serde_json::json!({"notes_seconds":0})).unwrap();
+ assert!(!manual.live_notes_due(true, false, first_turn));
+ assert!(!manual.live_notes_due(true, false, Some(Duration::from_secs(600))));
+ assert!(!manual.final_notes_due(false));
+ assert!(manual.live_notes_due(false, true, first_turn));
+ assert!(manual.final_notes_due(true));
 }
 #[test]
 fn live_chat_citations_survive_new_turns_but_not_edits_redaction_or_trash() {
@@ -221,6 +273,7 @@ fn visible_citations_preserve_answer_order_and_original_source_numbers() {
  assert!(lib::cited_source_indices("No citations",80).is_empty());
  assert!(lib::cited_source_indices("[1]",0).is_empty());
 }
+
 #[test]
 fn refreshing_after_review_required_uses_edited_transcript_without_saved_notes() {
  let mut old = meeting();
@@ -235,4 +288,82 @@ fn refreshing_after_review_required_uses_edited_transcript_without_saved_notes()
     assert_eq!(reviewed.notes, old.notes);
     assert!(lib::export_text(&reviewed, "notes", "text").is_err());
  }
+}
+
+#[test]
+fn paragraph_edit_spans_turns_preserves_neighbors_and_undoes_in_one_step() {
+    let mut original = meeting();
+    let first = "me:0:0";
+    let mut other = original.turns[first].clone();
+    other.id = "second".into();
+    other.words.clear();
+    other.start = 3.0;
+    other.end = 4.0;
+    other.text = "Legacy sentence.".into();
+    original.turns.insert(other.id.clone(),other);
+    let parts = vec![lib::ParagraphPart {turn_id:first.into(),first:2,count:1},
+        lib::ParagraphPart {turn_id:"second".into(),first:0,count:1}];
+    let dir = tempfile::tempdir().unwrap();
+    let edit = Edit::Paragraph {parts:parts.clone(),text:"Revised legacy sentence!".into()};
+    let next = lib::save_edit(dir.path(),&original,0,&edit).unwrap();
+    assert!(next.notes_need_review);
+    assert_eq!(next.edit_version,1);
+    assert_eq!(next.turns[first].text,"Public secret Revised");
+    assert_eq!(next.turns[first].words[1].end,2.0);
+    assert_eq!(next.turns["second"].text,"legacy sentence!");
+    assert!(lib::save_edit(dir.path(),&next,0,&edit).is_err());
+    let undo = lib::save_edit(dir.path(),&next,1,&Edit::Undo).unwrap();
+    assert_eq!(undo.transcript(),original.transcript());
+    let mut bad = parts.clone();
+    bad[1].count = 5;
+    assert!(lib::edited(&original,0,&Edit::Paragraph{parts:bad,text:"bad".into()}).is_err());
+}
+#[test]
+fn paragraph_corrections_preserve_redactions_and_neighboring_speakers() {
+    let mut m = lib::edited(&meeting(),0,&Edit::Redact{start:1.0,end:2.0}).unwrap();
+    let parts = vec![lib::ParagraphPart{turn_id:"me:0:0".into(),first:0,count:3}];
+    let patch = |text:&str| Edit::Paragraph{parts:parts.clone(),text:text.into()};
+    let result = lib::edited(&m,1,&patch("Public hidden phrase after")).unwrap();
+    assert_eq!(result.transcript(),m.transcript());
+    assert!(lib::edited(&m,1,&patch("Rewrite all of it")).is_err());
+    m.turns.get_mut("me:0:0").unwrap().words[2].speaker="remote:0:A".into();
+    assert!(lib::edited(&m,1,&patch("Public hidden after")).is_err());
+}
+
+#[test]
+fn speaker_turn_saves_only_changed_paragraphs_and_undoes_together() {
+    let original = meeting();
+    let dir = tempfile::tempdir().unwrap();
+    let change = |first, count, text: &str| lib::ParagraphChange {
+        parts: vec![lib::ParagraphPart {turn_id:"me:0:0".into(),first,count}],
+        text: text.into(),
+    };
+    let edit = Edit::SpeakerTurn { changes:vec![change(0,2,"Before"),change(2,1,"afterward")] };
+    let saved = lib::save_edit(dir.path(),&original,0,&edit).unwrap();
+    let words = &saved.turns["me:0:0"].words;
+    assert_eq!(saved.turns["me:0:0"].text,"Before afterward");
+    assert_eq!((words[1].start,words[1].end),(2.0,3.0));
+    assert!(saved.notes_need_review);
+    assert!(lib::save_edit(dir.path(),&saved,0,&edit).is_err());
+    let restored = lib::save_edit(dir.path(),&saved,1,&Edit::Undo).unwrap();
+    assert_eq!(restored.transcript(),original.transcript());
+    for changes in [vec![change(0,2,"Later"),change(1,1,"Repeat")],
+                    vec![change(0,1,""),change(2,1,"Valid")]] {
+        assert!(lib::save_edit(dir.path(),&restored,2,&Edit::SpeakerTurn {changes}).is_err());
+        let disk:Meeting = serde_json::from_slice(&fs::read(dir.path().join("meeting.json")).unwrap()).unwrap();
+        assert_eq!(disk.transcript(),original.transcript());
+    }
+}
+
+#[test]
+fn legacy_owner_name_changes_only_on_the_microphone_identity() {
+    let mut legacy = serde_json::to_value(meeting()).unwrap();
+    legacy["names"] = serde_json::json!({"me":"ME","remote:0:A":"ME"});
+    legacy["turns"]["me:0:0"]["words"][0]["text"] = "ME".into();
+    let restored: Meeting = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(restored.names["me"],"Chad");
+    assert_eq!(restored.display_name("remote:0:A"),"ME");
+    assert_eq!(restored.turns["me:0:0"].words[0].text,"ME");
+    legacy["names"]["me"] = "Custom name".into();
+    assert_eq!(serde_json::from_value::<Meeting>(legacy).unwrap().display_name("me"),"Custom name");
 }

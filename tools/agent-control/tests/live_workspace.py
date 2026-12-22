@@ -71,7 +71,7 @@ def run(mode):
         for panel in ['view', 'speakers', 'view', 'chat', 'none']:
             call('workspace', {'action': 'set', 'panel': panel})
             until(lambda: call('workspace', {'action': 'get'}), lambda v: v['workspace']['panel'] == panel)
-        patch = {'sidebar_width': 245, 'transcript_percent': 58, 'chat_width': 320, 'notes_seconds': 120, 'sidebar_visible': False}
+        patch = {'sidebar_width': 245, 'transcript_percent': 58, 'chat_width': 320, 'notes_seconds': 180, 'notes_length': 'detailed', 'sidebar_visible': False}
         call('workspace', {'action': 'configure', 'patch': patch})
         until(lambda: call('workspace', {'action': 'get'}), lambda v: all(v['workspace']['preferences'][k] == value for k, value in patch.items()))
         change({'operation': 'collapse_all'})

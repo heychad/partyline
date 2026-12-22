@@ -19,6 +19,14 @@ pub struct Event {
     pub account_id: String,
     pub calendar_id: String,
     pub event_id: String,
+    #[serde(default)]
+    pub ical_uid: Option<String>,
+    #[serde(default)]
+    pub original_start: Option<String>,
+    #[serde(default)]
+    pub gemini_notes_url: Option<String>,
+    #[serde(default)]
+    pub recording_url: Option<String>,
     pub title: String,
     pub start: String,
     pub end: String,
@@ -117,11 +125,28 @@ pub fn event(account: &str, calendar: &str, v: &Value) -> Option<Event> {
         .into_iter()
         .take(100)
         .collect();
+    let attachment = |needle: fn(&str, &str) -> bool| {
+        v["attachments"].as_array().into_iter().flatten().find_map(|item| {
+            let title = item["title"].as_str()?.to_lowercase();
+            let mime = item["mimeType"].as_str().unwrap_or_default();
+            if !needle(&title, mime) { return None; }
+            let url = url::Url::parse(item["fileUrl"].as_str()?).ok()?;
+            (url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+                && matches!(url.host_str(), Some("docs.google.com" | "drive.google.com")))
+                .then(|| url.to_string())
+        })
+    };
     let e = Event {
         key: serde_json::to_string(&(account, calendar, eid, &start)).ok()?,
         account_id: account.into(),
         calendar_id: calendar.into(),
         event_id: eid.into(),
+        ical_uid: v["iCalUID"].as_str().filter(|s| !s.is_empty() && s.len() <= 1024).map(str::to_owned),
+        original_start: v["originalStartTime"]["dateTime"].as_str()
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|time| time.to_utc().to_rfc3339()),
+        gemini_notes_url: attachment(|title, _| title.contains("gemini") && title.contains("notes")),
+        recording_url: attachment(|title, mime| title.contains("recording") && mime.starts_with("video/")),
         title: v["summary"]
             .as_str()
             .unwrap_or("Untitled event")

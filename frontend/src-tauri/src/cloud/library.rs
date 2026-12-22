@@ -3,6 +3,11 @@
 pub mod drive_audio;
 #[path = "model.rs"]
 pub mod model;
+#[path = "paragraph.rs"]
+mod paragraph;
+pub use paragraph::{ParagraphChange, ParagraphPart};
+#[path = "capture_sessions.rs"]
+pub mod capture_sessions;
 #[path = "notes_plan.rs"]
 pub(crate) mod notes_plan;
 #[path = "notes_events.rs"]
@@ -19,6 +24,8 @@ pub enum Edit {
     Calendar { event: Option<calendar_model::Event>, use_details: bool },
     Details { title: String, participants: Vec<String> },
     Transcript { turn_id: String, text: String, start: Option<f64>, end: Option<f64> },
+    SpeakerTurn { changes: Vec<ParagraphChange> },
+    Paragraph { parts: Vec<ParagraphPart>, text: String },
     Notes { text: String },
     Trim { start: f64, end: f64 },
     Redact { start: f64, end: f64 },
@@ -110,6 +117,14 @@ pub fn edited(m: &Meeting, expected: u64, edit: &Edit) -> Result<Meeting, String
             }
             next.notes_need_review = true;
         }
+        Edit::SpeakerTurn { changes } => {
+            paragraph::replace_group(&mut next, changes)?;
+            next.notes_need_review = true;
+        }
+        Edit::Paragraph { parts, text } => {
+            paragraph::replace(&mut next, parts, text)?;
+            next.notes_need_review = true;
+        }
         Edit::Notes { text } => {
             if text.contains('\0') || text.chars().count() > 50000 { return Err("Keep notes under 50,000 characters.".into()); }
             next.notes = text.clone();
@@ -190,6 +205,7 @@ pub fn save_edit(folder: &Path, current: &Meeting, expected: u64, edit: &Edit) -
     Ok(next)
 }
 
+/// After edits, regenerated notes must derive only from the edited transcript.
 pub fn notes_input(meeting: &Meeting, transcript: &str, previous: &str, final_pass: bool) -> String {
     if meeting.notes_need_review {
         return format!("Complete edited transcript:\n{transcript}");
@@ -204,17 +220,43 @@ pub fn notes_input(meeting: &Meeting, transcript: &str, previous: &str, final_pa
     )
 }
 
+fn markdown_literal(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if matches!(character, '\\' | '*' | '_' | '\x60' | '[' | ']' | '<' | '>' | '~' | '&') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+fn markdown_transcript(meeting: &Meeting) -> String {
+    let mut paragraphs = Vec::new();
+    for turn in meeting.ordered_turns() {
+        for passage in meeting.visible_utterances(turn) {
+            let speaker = meeting.display_name(&passage.speaker);
+            let speaker = markdown_literal(&speaker.split_whitespace().collect::<Vec<_>>().join(" "));
+            let text = markdown_literal(&passage.text.split_whitespace().collect::<Vec<_>>().join(" "));
+            if !text.is_empty() {
+                paragraphs.push(format!("**{} · {}:** {}", speaker, model::stamp(passage.start), text));
+            }
+        }
+    }
+    paragraphs.join("\n\n")
+}
+
 pub fn export_text(m: &Meeting, content: &str, format: &str) -> Result<String, String> {
     if m.deleted_at.is_some() { return Err("Restore this meeting before sharing it.".into()); }
     if !["notes", "transcript", "both"].contains(&content) || !["markdown", "text"].contains(&format) {
         return Err("Choose notes, transcript, or both, as Markdown or text.".into());
     }
     if content != "transcript" && m.notes_need_review { return Err("Refresh or review the notes after editing or redacting before sharing them.".into()); }
-    let transcript = m.transcript();
+    let transcript = || if format == "markdown" { markdown_transcript(m) } else { m.transcript() };
     let text = match content {
         "notes" => m.notes.clone(),
-        "transcript" => transcript,
-        _ => format!("# {}\n\n{}\n\n## Transcript\n\n{}\n", m.title, m.notes, transcript),
+        "transcript" => transcript(),
+        _ => format!("# {}\n\n{}\n\n## Transcript\n\n{}\n", m.title, m.notes, transcript()),
     };
     if format == "markdown" { return Ok(text); }
     Ok(text.lines().map(|line| line.trim_start_matches('#').trim_start().replace("**", "").replace('`', "")).collect::<Vec<_>>().join("\n"))
@@ -267,7 +309,9 @@ pub fn render_audio(m: &Meeting, folder: &Path, channel: &str, output: &Path) ->
     let parent = output.parent().ok_or("Invalid audio destination.")?;
     let temporary = tempfile::NamedTempFile::new_in(parent).map_err(|_| "Could not create the audio export.")?;
     {
-        let mut writer = hound::WavWriter::new(temporary.as_file(), spec).map_err(|_| "Could not start the audio export.")?;
+        // A raw File here would issue one write syscall for every 16-bit sample.
+        let buffered = std::io::BufWriter::with_capacity(128 * 1024, temporary.as_file());
+        let mut writer = hound::WavWriter::new(buffered, spec).map_err(|_| "Could not start the audio export.")?;
         let mut streams: Vec<_> = readers.iter_mut().map(|r| r.samples::<i16>()).collect();
         for frame in start..end {
             let mut mixed = 0i32;

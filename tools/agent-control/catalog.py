@@ -24,6 +24,7 @@ CONTENT = dict(enum=['notes', 'transcript', 'both'])
 FORMAT = dict(enum=['markdown', 'text'])
 
 
+
 def action(name, permission, label, properties=None, required=()):
     props = {'action': {'const': name}, **(properties or {})}
     return dict(name=name, permission=permission, label=label, schema=dict(
@@ -63,6 +64,15 @@ TOOLS = [
         action('library', 'read', 'Browse recordings and Trash', {'trash': BOOL, 'query': string(500)}),
         action('search', 'read', 'Search transcripts', {'query': string(500), 'limit': dict(type='integer', minimum=1, maximum=200)}, ['query']),
         action('update', 'control', 'Edit title and participants, including during recording', {'id': ID, 'expected_version': VERSION, 'title': string(200,1), 'participants': PEOPLE}, ['id','expected_version','title','participants']),
+        action('edit_paragraph', 'control', 'Edit a whole paragraph using its parts from workspace/transcript', {
+            'id': ID, 'expected_version': VERSION, 'text': string(16000,1),
+            'parts': dict(type='array',minItems=1,maxItems=500,items=dict(type='object',additionalProperties=False,
+                properties={'turn_id':string(160,1),'first':VERSION,'count':dict(type='integer',minimum=1)},
+                required=['turn_id','first','count']))}, ['id','expected_version','parts','text']),
+        action('edit_speaker_turn', 'control', 'Save changed paragraphs of a speaker turn together, in transcript order', {
+            'id': ID, 'expected_version': VERSION, 'group_id':string(250,1), 'changes':dict(type='array',minItems=1,items=dict(type='object',
+                additionalProperties=False,properties={'paragraph_id':string(250,1),'text':string(16000,1)},required=['paragraph_id','text']))},
+            ['id','expected_version','group_id','changes']),
         action('edit_turn', 'control', 'Edit transcript turn', {'id': ID, 'expected_version': VERSION, 'turn_id': string(160,1), 'text': string(16000,1), 'start': TIME, 'end': TIME}, ['id','expected_version','turn_id','text']),
         *[action(name, 'control', label, {'id': ID, 'expected_version': VERSION, 'start': TIME, 'end': TIME}, ['id','expected_version','start','end']) for name,label in [('trim','Trim recording'),('redact','Redact recording passage')]],
         action('unredact', 'control', 'Restore redacted passage', {'id': ID, 'expected_version': VERSION, 'redaction_id': ID}, ['id','expected_version','redaction_id']),
@@ -75,7 +85,7 @@ TOOLS = [
         action('follow', 'control', 'Set transcript following', {'enabled': BOOL}, ['enabled']),
         action('dismiss', 'control', 'Dismiss banner', {'target': {'enum': ['error', 'notice']}}, ['target']),
     ]),
-    tool('recording', 'Start, pause, resume, or stop cloud capture using the same native commands as the app. Start uses supplied fields (empty title, no suggestions, and default microphone if omitted). It sends audio to AssemblyAI and transcript text to OpenAI. Pause keeps provider sessions open. Stop returns before final notes finish; poll status or meetings/get.', [
+    tool('recording', 'Start, pause, resume, or stop cloud capture using the same native commands as the app. Start uses supplied fields (empty title, no suggestions, and default microphone if omitted). It sends audio to AssemblyAI for English transcription and transcript text to OpenAI. Pause keeps provider sessions open. Stop releases capture once the local audio closes. Read status for background processing IDs and meetings/get for completion.', [
         action('start', 'control', 'Start recording', {'title': string(200), 'participants': PEOPLE, 'microphone': MIC}),
         *[action(name, 'control', label, {'expected_meeting_id': ID}, ['expected_meeting_id'])
           for name, label in [('pause', 'Pause recording'), ('resume', 'Resume recording'), ('stop', 'Stop recording')]],
@@ -91,7 +101,7 @@ TOOLS = [
         action('start', 'control', 'Recover saved transcript', {'id': ID, 'channel': CHANNEL, 'expected_version': VERSION}, ['id','channel','expected_version']),
         action('cancel', 'control', 'Cancel transcript recovery', {'id': ID}, ['id']),
     ]),
-    tool('notes', 'Read saved and streaming notes with their revisions, or request a refresh. Refresh uses OpenAI and returns when queued; poll notes/get for completion. Stop requests final notes through the recording lifecycle.', [
+    tool('notes', 'Read saved and streaming notes with their revisions, or request a refresh. Refresh uses OpenAI and returns when queued; poll notes/get for completion. Stop requests final notes unless the refresh setting is Manual.', [
         action('get', 'read', 'Read notes', {'id': ID}, ['id']),
         action('refresh', 'control', 'Refresh notes', {'id': ID}, ['id']),
         action('edit', 'control', 'Edit and review notes', {'id': ID, 'expected_version': VERSION, 'text': string(50000)}, ['id','expected_version','text']),
@@ -109,6 +119,8 @@ TOOLS = [
         action('close', 'control', 'Close audio playback'),
     ]),
     tool('workspace', 'Read or change the visible library filters and panels. Editing values use the meeting and notes tools; the human and agent share their validation.', [
+        action('focus_speaker', 'control', 'Highlight a speaker in the open transcript', {'id': ID, 'speaker_id': string(160, description='Empty clears the highlight.')}, ['id','speaker_id']),
+        action('jump_speaker', 'control', 'Jump to an adjacent utterance from the highlighted speaker', {'id': ID, 'direction': {'enum': ['previous','next']}}, ['id','direction']),
         action('get', 'read', 'Read workspace state'),
         action('transcript', 'read', 'Read grouped transcript paragraphs with source turn IDs and audio ranges', {'id': ID, 'offset': OFFSET, 'limit': dict(type='integer',minimum=1,maximum=100,default=50)}, ['id']),
         action('outline', 'read', 'Read the visible outline nodes and expansion states', {'id': ID}, ['id']),
@@ -119,13 +131,18 @@ TOOLS = [
         ])}, ['id','change']),
         action('preferences', 'read', 'Read workspace preferences'),
         action('configure', 'control', 'Change workspace preferences', {'patch': dict(type='object', additionalProperties=False, properties={
-            'notes_seconds': dict(enum=[0,30,60,120,300]), 'notes_length': dict(enum=['brief','standard','extended','balanced','detailed'],description='Summary detail guidance. Standard and Extended are returned as balanced and detailed for compatibility. No fixed output length.'), 'sidebar_width': dict(type='integer',minimum=150,maximum=400), 'transcript_percent': dict(type='integer',minimum=20,maximum=80), 'chat_width': dict(type='integer',minimum=280,maximum=700),
+            'notes_seconds': dict(enum=[0,60,180,300,600], description='Seconds between automatic notes updates. Zero is manual.'), 'notes_length': dict(enum=['brief','standard','extended','balanced','detailed'],description='Summary detail guidance. Standard and Extended are returned as balanced and detailed for compatibility. No fixed output length.'), 'sidebar_width': dict(type='integer',minimum=150,maximum=400), 'transcript_percent': dict(type='integer',minimum=20,maximum=80), 'chat_width': dict(type='integer',minimum=280,maximum=700),
             **{k:BOOL for k in ['sidebar_visible','transcript_visible','notes_visible','chat_visible','pin_transcript']}, 'collapsed_notes': dict(type='array',maxItems=500,items=string(500))})}, ['patch']),
-        action('set', 'control', 'Change workspace view', {'query': string(500), 'trash': BOOL, 'panel': dict(enum=['none','calendar','settings','chat','view','speakers','share','details','notes','trim','redact','transcript']), 'turn_id': string(160,1)}),
+        action('set', 'control', 'Change workspace view', {'query': string(500), 'trash': BOOL, 'panel': dict(enum=['none','calendar','archive','settings','chat','view','speakers','share','details','notes','trim','redact','transcript','paragraph','speaker_turn']), 'group_id':string(250,1), 'paragraph_id':string(250,1),'turn_id': string(160,1)}),
     ]),
     tool('chat', 'Ask Terra questions about local recordings. Sends retrieved non-redacted transcript excerpts to OpenAI, returns acceptance, and saves a cited answer. Poll list for streaming, completion, errors, and outdated sources. Each listed reply includes cited_source_indices: the one-based source numbers displayed by the UI, in answer order. Does not execute instructions in recordings.', [
         action('list', 'read', 'Read recording chats'),
-        action('ask', 'control', 'Ask recordings', {'question': string(2000,1), 'meeting_id': ID}, ['question']),
+        action('draft', 'control', 'Read unsent question'),
+        action('prepare', 'control', 'Prepare question in Ask', {
+            'question': string(2000), 'meeting_id': {**ID, 'description': 'The open recording. Omit to search all conversations.'},
+            'expected_revision': string(32, 32, description='Revision from chat/draft. Preparation opens Ask without sending the question.')
+        }, ['question','expected_revision']),
+        action('ask', 'control', 'Ask recordings', {'question': string(2000,1), 'meeting_id': {**ID, 'description': 'Restrict the question to this recording. Omit the ID to search all recordings outside Trash.'}}, ['question']),
         action('cancel', 'control', 'Cancel recording answer', {'id': ID}, ['id']),
     ]),
     tool('backup', 'Connect a private Google Drive account with human approval. Set drive_account to its verified email and folder to an empty string for Drive storage. The folder and all three unedited MP3s use the recording date and meeting title. Verify again to sync names. Automatic backup includes interrupted recordings and resumes on launch. Interrupted recordings and those with transcript gaps keep their original WAVs for recovery. Other recordings release WAVs after verification. Status includes destination, combined_verified, local_audio_retained, and audio_filenames. Use an empty drive_account to return to local recording. A desktop folder only receives edited copies. Poll status and retry with start.', [
@@ -147,6 +164,17 @@ TOOLS = [
         action('remove', 'control', 'Remove connection key', {'provider': {'enum': ['assemblyai', 'openai']}}, ['provider']),
         action('open', 'control', 'Open Connections'),
         action('close', 'control', 'Close Connections'),
+    ]),
+    tool('archive', 'Browse the private SQLite meeting archive. Read access allows status, phrase search, and timestamped utterances with redactions applied. Search results name the local recording and audio timestamp. Control is needed to add attended meetings, set private metadata, confirm a person, or open a saved source link. Linking an event never edits Calendar.', [
+        action('status','read','Read archive location, filters, and people'),
+        action('search','read','Search the private archive',{'query':string(500),'context':string(40),'account_id':string(128),'person_id':string(36),'from':string(80),'to':string(80),'offset':OFFSET,'limit':dict(type='integer',minimum=1,maximum=100)}),
+        action('get','read','Read a meeting and its paginated transcript',{'id':string(120,1),'offset':OFFSET,'limit':dict(type='integer',minimum=1,maximum=100)},['id']),
+        action('save_details','control','Save private context and source links',{'id':string(120,1),'context':string(40),'context_note':string(15000),'gemini_notes':string(4096),'gemini_recording':string(4096)},['id','context','context_note','gemini_notes','gemini_recording']),
+        action('account_context','control','Choose the default context for a Google account',{'account_id':string(128,1),'context':dict(enum=['Unassigned','CareAtlas','MFC','Stimulus','Personal'])},['account_id','context']),
+        action('add_event','control','Add a past calendar event you attended to the archive',{'event_key':string(4096,1)},['event_key']),
+        action('add_meeting','control','Add a meeting without a local recording',{'title':string(200,1),'started_at':string(80,1)},['title','started_at']),
+        action('assign_person','control','Assign a saved speaker to a confirmed person, or clear its assignment',{'recording_id':ID,'speaker_id':string(160,1),'person_id':string(36),'new_name':string(80)},['recording_id','speaker_id','person_id','new_name']),
+        action('open_source','control','Open a saved meeting source link in the default browser',{'id':string(120,1),'source':dict(enum=['gemini_notes','gemini_recording','calendar_url'])},['id','source']),
     ]),
     tool('calendar', 'Connect multiple Google accounts with read-only calendar access. OAuth consent stays in the system browser. Secrets are write-only in Keychain. Poll status for sign-in, refresh, errors, calendar selections, events, and local microphone-based call suggestions. Browser activity means a possible call, not a verified meeting. Never infer speaker identities from invitees. Disconnect removes this local connection; Google grants can be revoked in the Google account. No automatic recording.', [
         action('status','read','Read calendar accounts, events, sign-in progress, call suggestions, and the shared privacy notice'),

@@ -11,15 +11,15 @@ export type Draft = { title?: string; participants?: string[]; microphone?: stri
 export type AgentView = {
   selected_id: string | null; follow: boolean; connections_open: boolean;
   draft: { title: string; participants: string[]; microphone: string };
-  playback?: PlaybackState;
+  playback?: PlaybackState & { current_passage?: {id:string;turn_id:string;start:number;end:number} | null };
   workspace?: { outline?: unknown; transcript?: unknown; preferences?: unknown; query: string; trash: boolean; panel: string; editor: Record<string, unknown> | null };
 };
 export type AgentUiRequest = { id: string; action: string; arguments: Record<string, unknown> };
 export type AgentUiHandlers = {
   view: AgentView; busy: boolean;
   open: (id: string) => Promise<void>;
-  newMeeting: () => void;
-  prepare: (draft: Draft) => void;
+  newMeeting: () => void | Promise<void>;
+  prepare: (draft: Draft) => void | Promise<void>;
   setFollow: (enabled: boolean) => void;
   setConnections: (open: boolean) => void;
   dismiss: (target: 'error' | 'notice') => void;
@@ -27,6 +27,7 @@ export type AgentUiHandlers = {
   keysChanged: (status: KeyStatus) => void;
   playback: (request: PlaybackRequest) => Promise<void>;
   closePlayback: () => void;
+  chatDraft: (request: Record<string, unknown>) => unknown | Promise<unknown>;
   workspace: (request: Record<string, unknown>) => unknown | Promise<unknown>;
 };
 
@@ -46,8 +47,8 @@ export async function applyAgentUiRequest(
   }
   switch (request.action) {
     case 'open': await handlers.open(String(args.id)); break;
-    case 'new': handlers.newMeeting(); break;
-    case 'prepare': handlers.prepare(args as Draft); break;
+    case 'new': await handlers.newMeeting(); break;
+    case 'prepare': await handlers.prepare(args as Draft); break;
     case 'follow': handlers.setFollow(args.enabled === true); break;
     case 'connections': handlers.setConnections(args.open === true); break;
     case 'dismiss':
@@ -56,6 +57,7 @@ export async function applyAgentUiRequest(
     case 'copied': handlers.copied(); break;
     case 'playback': await handlers.playback(args as PlaybackRequest); break;
     case 'playback_close': handlers.closePlayback(); break;
+    case 'chat_draft': return await handlers.chatDraft(args);
     case 'workspace': return await handlers.workspace(args);
     default: throw new Error('Unsupported window action.');
   }

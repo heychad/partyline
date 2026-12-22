@@ -350,6 +350,121 @@
           "type": "object",
           "properties": {
             "action": {
+              "const": "edit_paragraph"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 36,
+              "format": "uuid"
+            },
+            "expected_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16000
+            },
+            "parts": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "turn_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "first": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "turn_id",
+                  "first",
+                  "count"
+                ]
+              }
+            }
+          },
+          "required": [
+            "action",
+            "id",
+            "expected_version",
+            "parts",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "edit_speaker_turn"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 36,
+              "format": "uuid"
+            },
+            "expected_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 250
+            },
+            "changes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "paragraph_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 250
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16000
+                  }
+                },
+                "required": [
+                  "paragraph_id",
+                  "text"
+                ]
+              }
+            }
+          },
+          "required": [
+            "action",
+            "id",
+            "expected_version",
+            "group_id",
+            "changes"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
               "const": "edit_turn"
             },
             "id": {
@@ -714,6 +829,8 @@
         "library": "read",
         "search": "read",
         "update": "control",
+        "edit_paragraph": "control",
+        "edit_speaker_turn": "control",
         "edit_turn": "control",
         "trim": "control",
         "redact": "control",
@@ -734,6 +851,8 @@
         "library": "Browse recordings and Trash",
         "search": "Search transcripts",
         "update": "Edit title and participants, including during recording",
+        "edit_paragraph": "Edit a whole paragraph using its parts from workspace/transcript",
+        "edit_speaker_turn": "Save changed paragraphs of a speaker turn together, in transcript order",
         "edit_turn": "Edit transcript turn",
         "trim": "Trim recording",
         "redact": "Redact recording passage",
@@ -752,7 +871,7 @@
   },
   {
     "name": "partyline_recording",
-    "description": "Start, pause, resume, or stop cloud capture using the same native commands as the app. Start uses supplied fields (empty title, no suggestions, and default microphone if omitted). It sends audio to AssemblyAI and transcript text to OpenAI. Pause keeps provider sessions open. Stop returns before final notes finish; poll status or meetings/get.",
+    "description": "Start, pause, resume, or stop cloud capture using the same native commands as the app. Start uses supplied fields (empty title, no suggestions, and default microphone if omitted). It sends audio to AssemblyAI for English transcription and transcript text to OpenAI. Pause keeps provider sessions open. Stop releases capture once the local audio closes. Read status for background processing IDs and meetings/get for completion.",
     "inputSchema": {
       "type": "object",
       "oneOf": [
@@ -1111,7 +1230,7 @@
   },
   {
     "name": "partyline_notes",
-    "description": "Read saved and streaming notes with their revisions, or request a refresh. Refresh uses OpenAI and returns when queued; poll notes/get for completion. Stop requests final notes through the recording lifecycle.",
+    "description": "Read saved and streaming notes with their revisions, or request a refresh. Refresh uses OpenAI and returns when queued; poll notes/get for completion. Stop requests final notes unless the refresh setting is Manual.",
     "inputSchema": {
       "type": "object",
       "oneOf": [
@@ -1456,6 +1575,58 @@
           "type": "object",
           "properties": {
             "action": {
+              "const": "focus_speaker"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 36,
+              "format": "uuid"
+            },
+            "speaker_id": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 160,
+              "description": "Empty clears the highlight."
+            }
+          },
+          "required": [
+            "action",
+            "id",
+            "speaker_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "jump_speaker"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 36,
+              "format": "uuid"
+            },
+            "direction": {
+              "enum": [
+                "previous",
+                "next"
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "id",
+            "direction"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
               "const": "get"
             }
           },
@@ -1619,11 +1790,12 @@
                 "notes_seconds": {
                   "enum": [
                     0,
-                    30,
                     60,
-                    120,
-                    300
-                  ]
+                    180,
+                    300,
+                    600
+                  ],
+                  "description": "Seconds between automatic notes updates. Zero is manual."
                 },
                 "notes_length": {
                   "enum": [
@@ -1701,6 +1873,7 @@
               "enum": [
                 "none",
                 "calendar",
+                "archive",
                 "settings",
                 "chat",
                 "view",
@@ -1710,8 +1883,20 @@
                 "notes",
                 "trim",
                 "redact",
-                "transcript"
+                "transcript",
+                "paragraph",
+                "speaker_turn"
               ]
+            },
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 250
+            },
+            "paragraph_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 250
             },
             "turn_id": {
               "type": "string",
@@ -1734,6 +1919,8 @@
     },
     "_meta": {
       "partyline/permissions": {
+        "focus_speaker": "control",
+        "jump_speaker": "control",
         "get": "read",
         "transcript": "read",
         "outline": "read",
@@ -1744,6 +1931,8 @@
         "set": "control"
       },
       "partyline/labels": {
+        "focus_speaker": "Highlight a speaker in the open transcript",
+        "jump_speaker": "Jump to an adjacent utterance from the highlighted speaker",
         "get": "Read workspace state",
         "transcript": "Read grouped transcript paragraphs with source turn IDs and audio ranges",
         "outline": "Read the visible outline nodes and expansion states",
@@ -1777,6 +1966,50 @@
           "type": "object",
           "properties": {
             "action": {
+              "const": "draft"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "prepare"
+            },
+            "question": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 2000
+            },
+            "meeting_id": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 36,
+              "format": "uuid",
+              "description": "The open recording. Omit to search all conversations."
+            },
+            "expected_revision": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 32,
+              "description": "Revision from chat/draft. Preparation opens Ask without sending the question."
+            }
+          },
+          "required": [
+            "action",
+            "question",
+            "expected_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
               "const": "ask"
             },
             "question": {
@@ -1788,7 +2021,8 @@
               "type": "string",
               "minLength": 32,
               "maxLength": 36,
-              "format": "uuid"
+              "format": "uuid",
+              "description": "Restrict the question to this recording. Omit the ID to search all recordings outside Trash."
             }
           },
           "required": [
@@ -1827,11 +2061,15 @@
     "_meta": {
       "partyline/permissions": {
         "list": "read",
+        "draft": "control",
+        "prepare": "control",
         "ask": "control",
         "cancel": "control"
       },
       "partyline/labels": {
         "list": "Read recording chats",
+        "draft": "Read unsent question",
+        "prepare": "Prepare question in Ask",
         "ask": "Ask recordings",
         "cancel": "Cancel recording answer"
       }
@@ -2143,6 +2381,314 @@
         "remove": "Remove connection key",
         "open": "Open Connections",
         "close": "Close Connections"
+      }
+    }
+  },
+  {
+    "name": "partyline_archive",
+    "description": "Browse the private SQLite meeting archive. Read access allows status, phrase search, and timestamped utterances with redactions applied. Search results name the local recording and audio timestamp. Control is needed to add attended meetings, set private metadata, confirm a person, or open a saved source link. Linking an event never edits Calendar.",
+    "inputSchema": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "status"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "search"
+            },
+            "query": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 500
+            },
+            "context": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 40
+            },
+            "account_id": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 128
+            },
+            "person_id": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 36
+            },
+            "from": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 80
+            },
+            "to": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 80
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000,
+              "default": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "get"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000,
+              "default": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "action",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "save_details"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "context": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 40
+            },
+            "context_note": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 15000
+            },
+            "gemini_notes": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 4096
+            },
+            "gemini_recording": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "action",
+            "id",
+            "context",
+            "context_note",
+            "gemini_notes",
+            "gemini_recording"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "account_context"
+            },
+            "account_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "context": {
+              "enum": [
+                "Unassigned",
+                "CareAtlas",
+                "MFC",
+                "Stimulus",
+                "Personal"
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "account_id",
+            "context"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "add_event"
+            },
+            "event_key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "action",
+            "event_key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "add_meeting"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "started_at": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          "required": [
+            "action",
+            "title",
+            "started_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "assign_person"
+            },
+            "recording_id": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 36,
+              "format": "uuid"
+            },
+            "speaker_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "person_id": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 36
+            },
+            "new_name": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 80
+            }
+          },
+          "required": [
+            "action",
+            "recording_id",
+            "speaker_id",
+            "person_id",
+            "new_name"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "open_source"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "source": {
+              "enum": [
+                "gemini_notes",
+                "gemini_recording",
+                "calendar_url"
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "id",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "_meta": {
+      "partyline/permissions": {
+        "status": "read",
+        "search": "read",
+        "get": "read",
+        "save_details": "control",
+        "account_context": "control",
+        "add_event": "control",
+        "add_meeting": "control",
+        "assign_person": "control",
+        "open_source": "control"
+      },
+      "partyline/labels": {
+        "status": "Read archive location, filters, and people",
+        "search": "Search the private archive",
+        "get": "Read a meeting and its paginated transcript",
+        "save_details": "Save private context and source links",
+        "account_context": "Choose the default context for a Google account",
+        "add_event": "Add a past calendar event you attended to the archive",
+        "add_meeting": "Add a meeting without a local recording",
+        "assign_person": "Assign a saved speaker to a confirmed person, or clear its assignment",
+        "open_source": "Open a saved meeting source link in the default browser"
       }
     }
   },

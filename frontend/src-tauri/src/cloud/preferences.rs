@@ -9,7 +9,8 @@ pub fn load(app: &AppHandle) -> WorkspacePreferences {
         .app_data_dir()
         .ok()
         .and_then(|p| std::fs::read(p.join("workspace-preferences.json")).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|b| serde_json::from_slice::<WorkspacePreferences>(&b).ok())
+        .map(WorkspacePreferences::migrate_legacy_interval)
         .filter(|p: &WorkspacePreferences| p.validate().is_ok())
         .unwrap_or_default()
 }

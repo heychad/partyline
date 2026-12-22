@@ -11,13 +11,13 @@ export type Meeting = {
   notes: string; notes_draft: string; notes_status: string; notes_progress?: string | null; notes_error: string | null;
   connection: Record<string, string>; errors: string[]; revision: number; notes_revision: number;
 };
-export type Row = { id: string; turn_id: string; text: string; start: number; end: number; channel: string; speaker: string; final: boolean; words?: Word[] };
+export type Row = { id: string; turn_id: string; text: string; start: number; end: number; channel: string; speaker: string; final: boolean; first_word?: number; words?: Word[] };
 export const isActive = (m: Meeting | null) => !!m && ['connecting', 'recording', 'paused', 'finishing'].includes(m.status);
 export const stamp = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${Math.floor(seconds % 60).toString().padStart(2, '0')}`;
 export const pending = (id: string) => id.endsWith(':PENDING') || id.endsWith(':UNKNOWN');
 export function speakerName(m: Meeting, id: string): string {
   id=m.speaker_aliases?.[id]??id;
-  if (id === 'me') return 'ME';
+  if (id === 'me') return m.names.me && m.names.me !== 'ME' ? m.names.me : 'Chad';
   if (m.names[id]) return m.names[id];
   if (pending(id)) return 'Identifying speaker…';
   const [, generation, label] = id.split(':');
@@ -32,7 +32,7 @@ export function transcriptRows(m: Meeting): Row[] {
     t.words.forEach((w, i) => {
       const speaker=m.speaker_aliases?.[w.speaker]??w.speaker;
       if (!row || row.speaker !== speaker) {
-        row = { id: `${t.id}:${i}`, turn_id: t.id, text: w.text, start: w.start, end: w.end, channel: t.channel, speaker, final: t.final_text, words: [w] }; rows.push(row);
+        row = { id: `${t.id}:${i}`, turn_id: t.id, text: w.text, start: w.start, end: w.end, channel: t.channel, speaker, final: t.final_text, first_word: i, words: [w] }; rows.push(row);
       } else { row.text += ` ${w.text}`; row.end = w.end; row.words!.push(w); }
     });
   }

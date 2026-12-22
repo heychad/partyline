@@ -69,15 +69,56 @@ test('a live turn uses one header time and keeps later times and status inline',
  }
  act(() => rendered.unmount());
 });
+test('the heading owns editing and redaction for every paragraph in a consecutive speaker turn', () => {
+ const rows = [
+  {id:'a', turn_id:'a', speaker:'me', channel:'me', text:'A single passage.', start:0, end:2, final:true},
+  {id:'b', turn_id:'b', speaker:'me', channel:'me', text:'Another passage.', start:2, end:4, final:true},
+  {id:'c', turn_id:'c', speaker:'me', channel:'me', text:'The third passage.', start:8, end:10, final:true},
+ ];
+ const edits = [];
+ const redactions = [];
+ const props = {
+  meeting:{id:'fixture',names:{},duration:6}, groups:transcriptGroups(rows), active:false,
+  independent:true, follow:false, setFollow:()=>{}, play:()=>{},
+  edit:section=>edits.push(section), redact:row=>redactions.push([row.start, row.end]),
+  copy:()=>edits.push('copy'), copying:false,
+ };
+ let rendered;
+ act(() => { rendered = create(React.createElement(TranscriptPane, props)); });
+ const labeled = prefix => rendered.root.findAllByType('button').filter(button => button.props['aria-label']?.startsWith(prefix));
+ assert.equal(rendered.root.findAllByType('details').length, 0);
+ assert.equal(rendered.root.findAllByProps({className:'cl-passage-actions'}).length, 1);
+ assert.equal(labeled('Edit speaker turn').length, 1);
+ assert.equal(labeled('Redact speaker turn').length, 1);
+ assert.equal(rendered.root.findAllByType('select').length, 0);
+ rendered.root.findAllByProps({className:'cl-passage'})[1].props.onClick();
+ labeled('Edit speaker turn')[0].props.onClick();
+ labeled('Redact speaker turn')[0].props.onClick();
+ assert.equal(edits[0],props.groups[0]);
+ assert.equal(edits[0].paragraphs.length,2);
+ for (const p of rendered.root.findAllByType('p')) assert.equal(p.findAllByProps({className:'cl-passage-icon'}).length,0);
+ assert.deepEqual(redactions,[[0,10]]);
+ act(()=>rendered.update(React.createElement(TranscriptPane,{...props,listening:true,playingId:'b@0'})));
+ assert.equal(rendered.root.findByProps({'aria-current':'time'}).props['data-utterance'],'b@0');
+ for (const suppressed of [{groups:[]}, {copying:true}, {meeting:{...props.meeting,deleted_at:'deleted'}}]) {
+  act(() => rendered.update(React.createElement(TranscriptPane,{...props,...suppressed})));
+  assert.equal(rendered.root.findByProps({title:'Copy transcript as Markdown'}).props.disabled, true);
+ }
+ for (const blocked of [{active:true}, {meeting:{...props.meeting,deleted_at:'deleted'}}]) {
+  act(() => rendered.update(React.createElement(TranscriptPane,{...props,...blocked})));
+  assert.equal(labeled('Edit speaker turn').length, 0);
+  assert.equal(labeled('Redact speaker turn').length, 0);
+ }
+ act(() => rendered.unmount());
+});
 const {default:QuickStart}=await import('../../../frontend/src/components/cloud/QuickStart.tsx');
-test('quick start requires no meeting details and starts directly with the selected input',()=>{
- let starts=0;const microphones=[];
- const props={title:'',participants:[],microphone:'',devices:[{name:'MacBook Pro Microphone'}],busy:false,start:()=>starts++,selectMicrophone:value=>microphones.push(value),connections:()=>{}};
- let rendered;act(()=>{rendered=create(React.createElement(QuickStart,props));});
+test('recording setup keeps the microphone selector with the start control in the top bar',()=>{
+ const microphones=[];
+ const props={title:'',participants:[],microphone:'',devices:[{name:'MacBook Pro Microphone'}],selectMicrophone:value=>microphones.push(value),connections:()=>{}};
+ let rendered;act(()=>{rendered=create(React.createElement(QuickStart,{...props,recent:[],open:()=>{}}));});
  assert.equal(rendered.root.findAllByType('input').length,0);assert.equal(rendered.root.findAllByType('textarea').length,0);
- const button=rendered.root.findAllByType('button').find(b=>b.props.className.includes('cl-quick-record'));button.props.onClick();assert.equal(starts,1);
+ assert.equal(rendered.root.findAllByType('button').some(button=>String(button.props.children).includes('Start recording')),false);
  rendered.root.findByType('select').props.onChange({target:{value:'MacBook Pro Microphone'}});assert.deepEqual(microphones,['MacBook Pro Microphone']);
- act(()=>rendered.update(React.createElement(QuickStart,{...props,busy:true})));assert.equal(rendered.root.findAllByType('button').find(b=>b.props.className.includes('cl-quick-record')).props.disabled,true);
  act(()=>rendered.unmount());
 });
 const {default:CalendarPanel,CalendarPrompt,upcoming}=await import('../../../frontend/src/components/cloud/CalendarPanel.tsx');
@@ -89,9 +130,10 @@ test('calendar panel keeps account calendars distinct and call prompt never star
  const now=Date.now();const event=(key,delta)=>({key,start:new Date(now+delta).toISOString(),end:new Date(now+delta+10000).toISOString()});assert.deepEqual(upcoming([event('past',-20000),event('later',5000),event('now',0),event('tomorrow',90000000)],now).map(e=>e.key),['now','later']);
 });
 
+const {useChatDraft}=await import('../../../frontend/src/components/cloud/chatDraft.ts');
 const {ChatComposer,ChatCitations}=await import('../../../frontend/src/components/cloud/ChatControls.tsx');
 test('chat Enter submits through the form; newline, composition, repeat, blank and busy are guarded',()=>{
- let sends=0;const props={question:'What changed?',setQuestion:()=>{},scope:'all',setScope:()=>{},currentAvailable:true,busy:false,error:'',submit:()=>sends++};
+ let sends=0;const props={question:'What changed?',setQuestion:()=>{},currentMeetingId:null,busy:false,error:'',submit:()=>sends++};
  let rendered;act(()=>{rendered=create(React.createElement(ChatComposer,props));});
  const press=(extra={})=>{let prevented=false;rendered.root.findByType('textarea').props.onKeyDown({key:'Enter',shiftKey:false,repeat:false,nativeEvent:{},preventDefault:()=>prevented=true,currentTarget:{form:{requestSubmit:()=>rendered.root.findByType('form').props.onSubmit({preventDefault:()=>{}})}},...extra});return prevented;};
  assert.equal(press(),true);assert.equal(sends,1);
@@ -103,12 +145,182 @@ test('chat Enter submits through the form; newline, composition, repeat, blank a
  }
  act(()=>rendered.unmount());
 });
+test('chat defaults to all conversations and scopes submissions to the open recording on request', () => {
+ const submissions = [];
+ const props = {
+  question: 'What changed?', setQuestion: () => {}, busy: false, error: '',
+  submit: meetingId => submissions.push(meetingId),
+ };
+ let rendered;
+ function ScopedComposer({currentMeetingId}) {
+  const {draft,replace}=useChatDraft(currentMeetingId);
+  return React.createElement(ChatComposer,{...props,currentMeetingId,scopedMeetingId:draft.meeting_id,
+   setScopedMeetingId:id=>replace(props.question,id,draft.revision)});
+ }
+ const render = currentMeetingId => act(() => {
+  const composer = React.createElement(ScopedComposer, {currentMeetingId});
+  if (rendered) rendered.update(composer);
+  else rendered = create(composer);
+ });
+ const send = () => rendered.root.findByType('form').props.onSubmit({preventDefault: () => {}});
+ const option = label => rendered.root.findAllByType('button').find(button => button.props.children === label);
+ const all = 'All conversations';
+ const current = 'This conversation';
+
+ render(null);
+ assert.equal(option(all), undefined);
+ assert.equal(option(current), undefined);
+ send();
+
+ render('recording-one');
+ assert.equal(option(all).props['aria-pressed'], true);
+ act(() => option(current).props.onClick());
+ assert.equal(option(current).props['aria-pressed'], true);
+ assert.equal(option(current).props.type, 'button');
+ send();
+ act(() => option(all).props.onClick());
+ send();
+
+ act(() => option(current).props.onClick());
+ render('recording-two');
+ assert.equal(option(all).props['aria-pressed'], true);
+ send();
+ act(() => option(current).props.onClick());
+ send();
+ render(null);
+ assert.equal(option(current), undefined);
+ send();
+ assert.deepEqual(submissions, [null, 'recording-one', null, null, 'recording-two', null]);
+ act(() => rendered.unmount());
+});
 test('chat shows only cited sources and opens their original audio positions',()=>{
  const sources=Array.from({length:80},(_,i)=>({meeting_id:`meeting-${i}`,title:`Call ${i+1}`,start:i*10,end:i*10+5,text:'Excerpt'}));
  const opened=[];let rendered;act(()=>{rendered=create(React.createElement(ChatCitations,{sources,indices:[57,79,58,100],open:source=>opened.push(source)}));});
  const buttons=rendered.root.findAllByType('button');assert.equal(buttons.length,3);
  assert.deepEqual(buttons.map(b=>b.props.children[1]),[57,79,58]);buttons[0].props.onClick();assert.deepEqual(opened,[sources[56]]);assert.equal(opened[0].start,560);
  act(()=>rendered.update(React.createElement(ChatCitations,{sources,indices:[],open:()=>{}})));assert.equal(rendered.root.findAllByType('button').length,0);act(()=>rendered.unmount());
+});
+
+const {default: LibraryChat} = await import('../../../frontend/src/components/cloud/LibraryChat.tsx');
+test('chat follows the latest saved and streaming answer when opened or resized', async t => {
+ const {mockIPC, clearMocks} = require('@tauri-apps/api/mocks');
+ const {emit} = require('@tauri-apps/api/event');
+ const requests = [];
+ const observers = [];
+ globalThis.window = {crypto: globalThis.crypto};
+ globalThis.ResizeObserver = class {
+  constructor(callback) {
+   this.callback = callback;
+   this.targets = [];
+   observers.push(this);
+  }
+  observe(target) { this.targets.push(target); }
+  disconnect() { this.targets.length = 0; }
+ };
+ mockIPC(command => {
+  assert.equal(command, 'cloud_chat_list');
+  return new Promise(resolve => requests.push(resolve));
+ }, {shouldMockEvents: true});
+ t.after(() => { clearMocks(); delete globalThis.window; delete globalThis.ResizeObserver; });
+ const reply = (id, answer, status = 'complete') => ({
+  id, question: id, answer, status, error: null, sources: [], cited_source_indices: [],
+ });
+ const content = {};
+ const viewport = {scrollTop: 0, scrollHeight: 0};
+ const options = {createNodeMock: element => element.props.className === 'cl-chat-history' ? viewport : content};
+ const chat = React.createElement(LibraryChat, {draftState:{draft:{question:'',meeting_id:null,revision:'sample'},read:()=>({}),replace:()=>{}},meeting: null, close: () => {}, play: async () => {}});
+ let rendered;
+ await act(async () => { rendered = create(chat, options); });
+ viewport.scrollHeight = 720;
+ const saved = [reply('First question', 'Earlier answer'), reply('Latest question', 'Latest answer')];
+ await act(async () => { requests.shift()({items: saved}); });
+ assert.equal(viewport.scrollTop, 720);
+ assert.deepEqual(rendered.root.findAllByType('h3').map(heading => heading.props.children), ['First question', 'Latest question']);
+ assert.deepEqual(observers[0].targets, [viewport, content]);
+
+ viewport.scrollTop = 120;
+ act(() => rendered.root.findByType('textarea').props.onChange({target: {value: 'Draft question'}}));
+ assert.equal(viewport.scrollTop, 120);
+ await act(async () => { await emit('cloud-chat'); await emit('cloud-chat'); });
+ const [older, newer] = requests.splice(0);
+ viewport.scrollHeight = 910;
+ await act(async () => { newer({items: [...saved, reply('Agent question', 'Latest streaming text', 'running')]}); });
+ assert.equal(viewport.scrollTop, 910);
+ await act(async () => { older({items: saved}); });
+ assert.equal(rendered.root.findAllByType('h3').at(-1).props.children, 'Agent question');
+ viewport.scrollHeight = 1030;
+ observers[0].callback();
+ assert.equal(viewport.scrollTop, 1030);
+
+ await act(async () => rendered.unmount());
+ assert.deepEqual(observers[0].targets, []);
+ viewport.scrollTop = 0;
+ await act(async () => { rendered = create(chat, options); });
+ await act(async () => { requests.shift()({items: saved}); });
+ assert.equal(viewport.scrollTop, 1030);
+ await act(async () => rendered.unmount());
+});
+
+const {default: RecordingActionBar, RecoveryOptions} = await import('../../../frontend/src/components/cloud/RecordingActionBar.tsx');
+test('recording toolbar shares actions with the existing handlers and follows matching backup status', async t => {
+ const {mockIPC, clearMocks} = require('@tauri-apps/api/mocks');
+ const {emit} = require('@tauri-apps/api/event');
+ globalThis.window = {crypto: globalThis.crypto};
+ mockIPC(command => {
+  assert.equal(command, 'cloud_backup_status');
+  return {items: [{meeting_id: 'fixture', status: 'queued'}]};
+ }, {shouldMockEvents: true});
+ t.after(() => { clearMocks(); delete globalThis.window; });
+ const meeting = {id: 'fixture', status: 'complete', title: 'Test recording', duration: 10, participants: [], trim_start: 1, trim_end: 9};
+ const calls = [];
+ const actions = {
+  edit: edit => calls.push(edit), perform: edit => calls.push(edit), play: position => calls.push(position),
+  share: () => calls.push('share'), startBackup: () => {}, startRecovery: () => {}, cancelRecovery: () => {},
+ };
+ const render = props => React.createElement(RecordingActionBar, {meeting, elapsed: 10, working: false, busy: false, actions, ...props});
+ let view;
+ await act(async () => { view = create(render()); });
+ const status = () => view.root.findAllByProps({role:'status'}).map(node => node.props.children);
+ assert.deepEqual(status(), ['Drive backup queued']);
+ await act(async () => { await emit('cloud-backup', {meeting_id: 'other', status: 'copied'}); });
+ assert.deepEqual(status(), ['Drive backup queued']);
+ await act(async () => { await emit('cloud-backup', {meeting_id: 'fixture', status: 'copying', progress: 40}); });
+ assert.deepEqual(status(), ['Copying to Drive 40%']);
+ const buttons = () => view.root.findAllByType('button');
+ const direct = buttons().slice(0, 4);
+ assert.deepEqual(direct.map(button => button.props.children).slice(1), ['Edit', 'Trim', 'Share']);
+ direct.forEach(button => button.props.onClick());
+ assert.deepEqual(calls, [1, {kind:'details',title:meeting.title,participants:[]}, {kind:'trim',start:1,end:9}, 'share']);
+ act(() => view.update(render({meeting:{...meeting,recovery:{status:'cancelled',error:'Recovery cancelled.'}}})));
+ assert.match(JSON.stringify(view.toJSON()), /Recovery cancelled/);
+ assert.doesNotMatch(JSON.stringify(view.toJSON()), /Recovery failed/);
+
+ act(() => view.update(render({meeting:{...meeting, status:'processing'}, working:true})));
+ assert.equal(buttons().length, 0);
+ assert.match(JSON.stringify(view.toJSON()), /Finishing transcript and notes/);
+ act(() => view.update(render({meeting:{...meeting, deleted_at:'deleted'}})));
+ assert.equal(buttons().length, 1);
+ assert.equal(buttons()[0].props.children, 'Restore recording');
+ buttons()[0].props.onClick();
+ assert.deepEqual(calls.at(-1), {kind:'restore'});
+ await act(async () => view.unmount());
+});
+
+test('transcript recovery keeps the original-audio disclosure and shared start and cancel actions', () => {
+ const calls = [];
+ const props = {busy:false, channel:'remote', setChannel:channel=>calls.push(channel), start:channel=>calls.push(channel), cancel:()=>calls.push('cancel')};
+ let view;
+ act(() => { view = create(React.createElement(RecoveryOptions, props)); });
+ assert.match(JSON.stringify(view.toJSON()), /original audio, including trimmed and redacted passages/);
+ view.root.findByType('select').props.onChange({target:{value:'me'}});
+ view.root.findByType('button').props.onClick();
+ assert.deepEqual(calls, ['me', 'remote']);
+ act(() => view.update(React.createElement(RecoveryOptions, {...props, recovery:{status:'running',phase:'transcribing',progress:68}})));
+ assert.equal(view.root.findByType('select').props.disabled, true);
+ assert.equal(view.root.findByType('button').props.children, 'Cancel recovery');
+ view.root.findByType('button').props.onClick();
+ assert.equal(calls.at(-1), 'cancel');
+ act(() => view.unmount());
 });
 
 test('calendar renders the native privacy notice and opens its policy through the shared callback', async () => {
@@ -148,6 +360,40 @@ test('calendar renders the native privacy notice and opens its policy through th
     if (previous === undefined) delete globalThis.window;
     else globalThis.window = previous;
   }
+});
+
+
+const {default: RecordingControls} = await import('../../../frontend/src/components/cloud/RecordingControls.tsx');
+test('upper-left recording controls call the same start, pause, resume, and stop callbacks', () => {
+ const calls = [];
+ const props = {busy: false, start: () => calls.push('start'), pause: paused => calls.push(paused), stop: () => calls.push('stop')};
+ let rendered;
+ const render = (status, busy = false) => act(() => {
+  const controls = React.createElement(RecordingControls, {...props, status, busy, elapsed:10});
+  if (rendered) rendered.update(controls);
+  else rendered = create(controls);
+ });
+ const buttons = () => rendered.root.findAllByType('button');
+ const labels = () => buttons().map(button => button.props.children.flat().filter(child => typeof child === 'string').join('').trim());
+ render('complete');
+ assert.deepEqual(labels(), ['Start recording']);
+ buttons()[0].props.onClick();
+ render('connecting');
+ assert.deepEqual(labels(), ['Stop']);
+ render('recording', true);
+ assert.ok(buttons().every(button => button.props.disabled));
+ render('recording');
+ assert.deepEqual(labels(), ['Pause', 'Stop']);
+ buttons()[0].props.onClick();
+ render('paused');
+ assert.deepEqual(labels(), ['Resume', 'Stop']);
+ buttons()[0].props.onClick();
+ buttons()[1].props.onClick();
+ render('finishing');
+ assert.equal(buttons().length, 0);
+ assert.equal(rendered.root.findByProps({role: 'status'}).props.children, 'Saving audio…');
+ assert.deepEqual(calls, ['start', true, false, 'stop']);
+ act(() => rendered.unmount());
 });
 
 const {DriveBackupAction, DriveBackupStatus} = await import('../../../frontend/src/components/cloud/DriveBackup.tsx');

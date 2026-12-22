@@ -2,6 +2,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub const MICROPHONE_OWNER: &str = "Chad";
+
+fn speaker_names<'de, D: serde::Deserializer<'de>>(source: D) -> Result<BTreeMap<String, String>, D::Error> {
+    let mut names = BTreeMap::<String, String>::deserialize(source)?;
+    let owner = names.entry("me".into()).or_default();
+    if owner.is_empty() || owner == "ME" {
+        *owner = MICROPHONE_OWNER.into();
+    }
+    Ok(names)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Word {
     pub text: String,
@@ -68,6 +79,7 @@ pub struct Meeting {
     pub status: String,
     pub duration: f64,
     pub turns: BTreeMap<String, Turn>,
+    #[serde(deserialize_with = "speaker_names")]
     pub names: BTreeMap<String, String>,
     pub participants: Vec<String>,
     pub notes: String,
@@ -118,7 +130,7 @@ impl Meeting {
             status: "connecting".into(),
             duration: 0.0,
             turns: BTreeMap::new(),
-            names: BTreeMap::from([("me".into(), "ME".into())]),
+            names: BTreeMap::from([("me".into(), MICROPHONE_OWNER.into())]),
             participants,
             notes: String::new(),
             notes_draft: String::new(),
@@ -143,7 +155,7 @@ impl Meeting {
         let speaker = self.canonical_speaker(speaker);
         self.names.get(speaker).cloned().unwrap_or_else(|| {
             if speaker == "me" {
-                "ME".into()
+                MICROPHONE_OWNER.into()
             } else if speaker.ends_with(":PENDING") || speaker.ends_with(":UNKNOWN") {
                 "Identifying speaker".into()
             } else {
@@ -167,7 +179,7 @@ impl Meeting {
         if self.deleted_at.is_some() || self.recovery.status=="running" {return Err("Restore the recording or wait for recovery before merging.".into());}
         let mut known=std::collections::BTreeSet::from(["me".to_owned()]);
         for t in self.turns.values(){known.insert(self.canonical_speaker(&t.speaker).to_owned());for w in &t.words {known.insert(self.canonical_speaker(&w.speaker).to_owned());}}
-        if sources.is_empty() || sources.len()>100 || !known.contains(target) || sources.iter().any(|s|s=="me"||s==target||!known.contains(s)||s.ends_with(":PENDING")||s.ends_with(":UNKNOWN")) || target.ends_with(":PENDING") || target.ends_with(":UNKNOWN") {return Err("Choose distinct identified speakers and a destination speaker. ME can only be the destination.".into());}
+        if sources.is_empty() || sources.len()>100 || !known.contains(target) || sources.iter().any(|s|s=="me"||s==target||!known.contains(s)||s.ends_with(":PENDING")||s.ends_with(":UNKNOWN")) || target.ends_with(":PENDING") || target.ends_with(":UNKNOWN") {return Err("Choose distinct identified speakers and a destination speaker. The microphone speaker can only be the destination.".into());}
         self.previous_aliases=Some(self.speaker_aliases.clone());
         for value in self.speaker_aliases.values_mut(){if sources.contains(value){*value=target.into();}}
         for source in sources {self.speaker_aliases.insert(source.clone(),target.into());}
@@ -187,25 +199,40 @@ impl Meeting {
         start >= self.trim_start && end <= self.trim_end.unwrap_or(f64::MAX)
             && !self.redactions.iter().any(|r| start < r.end && end > r.start)
     }
-    pub fn turn_transcript(&self, t: &Turn) -> String {
-        if !t.final_text { return String::new(); }
-        if t.words.is_empty() {
-            return if self.included(t.start,t.end) { format!("[{}] {}: {}",stamp(t.start),self.display_name(&t.speaker),t.text) } else { String::new() };
+    /// Returns intact, contiguous speaker passages that are eligible for sharing.
+    pub fn visible_utterances(&self, turn: &Turn) -> Vec<Word> {
+        if !turn.final_text { return vec![]; }
+        if turn.words.is_empty() {
+            return if self.included(turn.start, turn.end) && !turn.text.trim().is_empty() {
+                vec![Word { text: turn.text.clone(), start: turn.start, end: turn.end,
+                    speaker: self.canonical_speaker(&turn.speaker).to_string() }]
+            } else {
+                vec![]
+            };
         }
-        let mut lines=Vec::new();let mut speaker=String::new();let mut text=String::new();let mut start=t.start;
-        for word in &t.words {
-            if !self.included(word.start,word.end) {
-                if !text.is_empty(){lines.push(format!("[{}] {}: {}",stamp(start),self.display_name(&speaker),text));text.clear();}
-                speaker.clear();continue;
+        let mut passages = Vec::<Word>::new();
+        let mut continues = false;
+        for word in &turn.words {
+            if !self.included(word.start, word.end) {
+                continues = false;
+                continue;
             }
-            if self.canonical_speaker(&word.speaker)!=speaker {
-                if !text.is_empty(){lines.push(format!("[{}] {}: {}",stamp(start),self.display_name(&speaker),text));text.clear();}
-                speaker=self.canonical_speaker(&word.speaker).to_owned();start=word.start;
+            let speaker = self.canonical_speaker(&word.speaker);
+            if let Some(last) = passages.last_mut().filter(|last| continues && last.speaker == speaker) {
+                last.text.push(' ');
+                last.text.push_str(&word.text);
+                last.end = word.end;
+            } else {
+                passages.push(Word { speaker: speaker.to_string(), ..word.clone() });
             }
-            if !text.is_empty(){text.push(' ');}text.push_str(&word.text);
+            continues = true;
         }
-        if !text.is_empty(){lines.push(format!("[{}] {}: {}",stamp(start),self.display_name(&speaker),text));}
-        lines.join("\n")
+        passages
+    }
+    pub fn turn_transcript(&self, turn: &Turn) -> String {
+        self.visible_utterances(turn).into_iter()
+            .map(|passage| format!("[{}] {}: {}", stamp(passage.start), self.display_name(&passage.speaker), passage.text))
+            .collect::<Vec<_>>().join("\n")
     }
     pub fn transcript(&self) -> String {
         self.ordered_turns().into_iter().map(|t|self.turn_transcript(t)).filter(|text|!text.is_empty()).collect::<Vec<_>>().join("\n")
@@ -367,10 +394,26 @@ pub struct WorkspacePreferences {
     pub sidebar_visible:bool,pub transcript_visible:bool,pub notes_visible:bool,pub chat_visible:bool,pub pin_transcript:bool,
     pub collapsed_notes:Vec<String>,
 }
-impl Default for WorkspacePreferences {fn default()->Self{Self{notes_seconds:120,notes_length:NotesLength::default(),sidebar_width:225,transcript_percent:50,chat_width:360,sidebar_visible:true,transcript_visible:true,notes_visible:true,chat_visible:false,pin_transcript:true,collapsed_notes:vec![]}}}
+impl Default for WorkspacePreferences {fn default()->Self{Self{notes_seconds:300,notes_length:NotesLength::default(),sidebar_width:225,transcript_percent:50,chat_width:360,sidebar_visible:false,transcript_visible:true,notes_visible:true,chat_visible:false,pin_transcript:true,collapsed_notes:vec![]}}}
 impl WorkspacePreferences {
+    pub fn migrate_legacy_interval(mut self) -> Self {
+        self.notes_seconds = match self.notes_seconds {
+            30 => 60,
+            120 => 180,
+            seconds => seconds,
+        };
+        self
+    }
+    pub fn live_notes_due(&self, changed: bool, requested: bool, elapsed: Option<std::time::Duration>) -> bool {
+        requested || (changed && self.notes_seconds > 0 && elapsed.is_none_or(|elapsed| {
+            elapsed >= std::time::Duration::from_secs(self.notes_seconds)
+        }))
+    }
+    pub fn final_notes_due(&self, requested: bool) -> bool {
+        requested || self.notes_seconds > 0
+    }
     pub fn validate(&self)->Result<(),String>{
-        if ![0,30,60,120,300].contains(&self.notes_seconds) || !(150..=400).contains(&self.sidebar_width) || !(20..=80).contains(&self.transcript_percent) || !(280..=700).contains(&self.chat_width) || self.collapsed_notes.len()>500 || self.collapsed_notes.iter().any(|s|s.len()>500) {return Err("Choose valid panel sizes and a supported notes refresh interval.".into());}Ok(())
+        if ![0,60,180,300,600].contains(&self.notes_seconds) || !(150..=400).contains(&self.sidebar_width) || !(20..=80).contains(&self.transcript_percent) || !(280..=700).contains(&self.chat_width) || self.collapsed_notes.len()>500 || self.collapsed_notes.iter().any(|s|s.len()>500) {return Err("Choose valid panel sizes and a supported notes refresh interval.".into());}Ok(())
     }
     pub fn patched(&self,patch:Value)->Result<Self,String>{let object=patch.as_object().ok_or("Settings must be an object.")?;let mut current=serde_json::to_value(self).map_err(|_|"Invalid settings.")?;for (k,v) in object {current[k]=v.clone();}let next:Self=serde_json::from_value(current).map_err(|_|"Unknown or invalid setting.")?;next.validate()?;Ok(next)}
 }

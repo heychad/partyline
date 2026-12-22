@@ -48,6 +48,7 @@ pub async fn generate(
         m.notes_draft.clear();
     }
     s.publish(false).await;
+    let microphone_name = snapshot.display_name("me");
     let input = super::library::notes_input(&snapshot, &transcript, previous, final_pass);
     let length = super::preferences::load(&s.app).notes_length;
     let result = match reqwest::Client::builder()
@@ -56,7 +57,7 @@ pub async fn generate(
     {
         Ok(client) => {
             notes_plan::summarize(&input, |stage, part| {
-                let body = notes_plan::body(stage, length, &snapshot.title, final_pass, &part);
+                let body = notes_plan::body(stage, length, &snapshot.title, &microphone_name, final_pass, &part);
                 request_notes(s, &client, key, stage, body)
             })
             .await
@@ -170,17 +171,28 @@ async fn request_notes(
 
 pub async fn run(s: Arc<Shared>, key: String) {
     let mut previous = String::new();
-    let mut last = tokio::time::Instant::now() - Duration::from_secs(300);
+    let mut last: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {_ = s.audio_done.cancelled()=>break,_ = s.notes_wake.notified()=>{},_=tokio::time::sleep(Duration::from_secs(1))=>{}}
-        if s.audio_done.is_cancelled() { break; }
-        let seconds=super::preferences::load(&s.app).notes_seconds;
-        let changed={let m=s.meeting.lock().await;m.revision>m.notes_revision};
-        let forced=s.force_notes.swap(false,Ordering::SeqCst);
-        if forced || (changed && seconds>0 && last.elapsed()>=Duration::from_secs(seconds)) {
-            if let Ok(t)=generate(&s,&key,false,if forced {""} else {&previous}).await {previous=t;}
-            last=tokio::time::Instant::now();
+        if s.audio_done.is_cancelled() {
+            break;
         }
+        let prefs = super::preferences::load(&s.app);
+        let changed = {
+            let m = s.meeting.lock().await;
+            m.revision > m.notes_revision
+        };
+        let forced = s.force_notes.swap(false, Ordering::SeqCst);
+        if prefs.live_notes_due(changed, forced, last.map(|time| time.elapsed())) {
+            if let Ok(t) = generate(&s, &key, false, if forced { "" } else { &previous }).await {
+                previous = t;
+            }
+            last = Some(tokio::time::Instant::now());
+        }
+    }
+    let explicitly_requested = s.force_notes.swap(false, Ordering::SeqCst);
+    if !super::preferences::load(&s.app).final_notes_due(explicitly_requested) {
+        return;
     }
     // One retry is needed if a user confirms a name while the final response streams.
     for _ in 0..2 {

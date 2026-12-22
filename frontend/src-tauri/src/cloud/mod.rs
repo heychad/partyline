@@ -13,6 +13,7 @@ pub mod chat;
 pub mod backup;
 pub mod clients;
 mod notes;
+pub mod searchable_archive;
 use library::model::Meeting;
 use std::{
     collections::HashMap,
@@ -26,7 +27,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, Mutex, Notify};
 use tokio_util::sync::CancellationToken;
 
-static ACTIVE: SyncMutex<Option<Arc<Shared>>> = SyncMutex::new(None);
+pub(crate) const DEFAULT_TRANSCRIPTION_LANGUAGE: &str = "en";
+static SESSIONS: SyncMutex<library::capture_sessions::CaptureSessions<Arc<Shared>>> =
+    SyncMutex::new(library::capture_sessions::CaptureSessions::new());
 static LOADED: OnceLock<Mutex<HashMap<String, Arc<Shared>>>> = OnceLock::new();
 fn loaded() -> &'static Mutex<HashMap<String, Arc<Shared>>> {
     LOADED.get_or_init(|| Mutex::new(HashMap::new()))
@@ -113,6 +116,9 @@ impl Shared {
             }
         }
         let current = self.meeting.lock().await.clone();
+        if persist && ["complete", "interrupted"].contains(&current.status.as_str()) {
+            searchable_archive::changed(self.app.clone());
+        }
         let _ = self.app.emit("cloud-meeting", current);
     }
     async fn warning(&self, error: String) {
@@ -185,32 +191,32 @@ async fn get(app: &AppHandle, id: &str) -> Result<Arc<Shared>, String> {
     Ok(s)
 }
 pub fn active() -> bool {
-    ACTIVE.lock().unwrap().is_some()
+    SESSIONS.lock().unwrap().active().is_some()
 }
-pub fn paused() -> bool {
-    ACTIVE
-        .lock()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|s| s.paused.load(Ordering::SeqCst))
+
+pub fn pending_work() -> bool {
+    SESSIONS.lock().unwrap().has_work()
 }
-pub fn stop_active() {
-    if let Some(s) = ACTIVE.lock().unwrap().as_ref() {
-        s.stop.cancel();
-    }
+
+pub fn processing_ids() -> Vec<String> {
+    SESSIONS.lock().unwrap().processing().map(|(id, _)| id.clone()).collect()
 }
+
 pub async fn finish_before_exit() {
-    let s = ACTIVE.lock().unwrap().clone();
-    if let Some(s) = s {
-        s.stop.cancel();
-        s.done.cancelled().await;
+    let sessions: Vec<_> = SESSIONS.lock().unwrap().begin_exit().cloned().collect();
+    for session in &sessions {
+        session.stop.cancel();
+    }
+    for session in sessions {
+        session.done.cancelled().await;
     }
 }
+
 #[tauri::command]
 pub async fn cloud_current() -> Option<Meeting> {
-    let s = ACTIVE.lock().unwrap().clone();
-    if let Some(s) = s {
-        Some(s.meeting.lock().await.clone())
+    let session = SESSIONS.lock().unwrap().active().cloned();
+    if let Some(session) = session {
+        Some(session.meeting.lock().await.clone())
     } else {
         None
     }
@@ -278,14 +284,14 @@ pub async fn cloud_start(
     let folder = root(&app)?.join(&m.id);
     let s = Shared::new(app.clone(), folder, m.clone());
     {
-        let mut current = ACTIVE.lock().unwrap();
-        if current.is_some() || setup::RUNNING.load(Ordering::SeqCst) {
-            return Err("A meeting or audio setup check is already running.".into());
+        let mut sessions = SESSIONS.lock().unwrap();
+        if setup::RUNNING.load(Ordering::SeqCst) || !sessions.reserve(m.id.clone(), s.clone()) {
+            return Err("PartyLine is busy with capture, audio setup, or quitting.".into());
         }
-        *current = Some(s.clone());
     }
     if tokio::fs::create_dir_all(&s.folder).await.is_err() {
-        *ACTIVE.lock().unwrap() = None;
+        SESSIONS.lock().unwrap().finish(&s.id);
+        s.done.cancel();
         return Err("Could not create the recording folder.".into());
     }
     loaded().lock().await.insert(m.id.clone(), s.clone());
@@ -310,7 +316,18 @@ async fn run(s: Arc<Shared>, microphone: Option<String>) {
             match key {Ok(o)=>notes::run(ns,o).await,Err(e)=>{ns.meeting.lock().await.notes_error=Some(e);ns.publish(true).await;}}
         });
         let result=capture::run(s.clone(),microphone,[mt,rt]).await;
-        if let Err(e)=&result{s.warning(e.clone()).await;}
+        {
+            let mut meeting = s.meeting.lock().await;
+            meeting.status = "processing".into();
+            meeting.capture.recording = false;
+            if let Err(error) = &result {
+                if !meeting.errors.contains(error) { meeting.errors.push(error.clone()); }
+            }
+        }
+        // The capture worker has released both devices and closed the local WAV files.
+        SESSIONS.lock().unwrap().process_saved(&s.id);
+        crate::tray::update_tray_menu(&s.app);
+        s.publish(true).await;
         // Both streams drain final words and speaker revisions before final notes.
         let _=jobs.await;
         s.audio_done.cancel();s.notes_wake.notify_one();let _=njob.await;
@@ -326,35 +343,38 @@ async fn run(s: Arc<Shared>, microphone: Option<String>) {
         s.meeting.lock().await.status = "complete".into();
     }
     s.publish(true).await;
-    {
-        let mut current = ACTIVE.lock().unwrap();
-        if current.as_ref().is_some_and(|v| v.id == s.id) {
-            *current = None;
-        }
-    }
     s.done.cancel();
+    SESSIONS.lock().unwrap().finish(&s.id);
     crate::tray::update_tray_menu(&s.app);
     backup::automatic(s.app.clone(),s.id.clone()).await;
 }
+fn capture_target(expected_id: Option<&str>) -> Result<Arc<Shared>, String> {
+    let sessions = SESSIONS.lock().unwrap();
+    let session = sessions.active().ok_or("No meeting is recording.")?;
+    if expected_id.is_some_and(|id| id != session.id.as_str()) {
+        return Err("The active meeting changed. Check its status before retrying.".into());
+    }
+    Ok(session.clone())
+}
+
 #[tauri::command]
-pub async fn cloud_stop() -> Result<(), String> {
-    let s = ACTIVE
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("No meeting is recording.")?;
-    s.stop.cancel();
-    s.meeting.lock().await.status = "finishing".into();
-    s.publish(true).await;
+pub async fn cloud_stop(expected_id: Option<String>) -> Result<(), String> {
+    let session = capture_target(expected_id.as_deref())?;
+    {
+        let mut meeting = session.meeting.lock().await;
+        if !["connecting", "recording", "paused"].contains(&meeting.status.as_str()) {
+            return Err("This recording is already stopping.".into());
+        }
+        meeting.status = "finishing".into();
+    }
+    session.stop.cancel();
+    session.publish(true).await;
     Ok(())
 }
+
 #[tauri::command]
-pub async fn cloud_pause(paused: bool) -> Result<(), String> {
-    let s = ACTIVE
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("No meeting is recording.")?;
+pub async fn cloud_pause(paused: bool, expected_id: Option<String>) -> Result<(), String> {
+    let s = capture_target(expected_id.as_deref())?;
     {
         let mut m = s.meeting.lock().await;
         if !["recording", "paused"].contains(&m.status.as_str()) {

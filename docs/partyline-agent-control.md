@@ -1,6 +1,6 @@
 # PartyLine agent control
 
-Fifteen MCP tools cover 89 actions in the cloud workspace and its native commands. They call the same recording, speaker, notes, export, and Keychain functions as the app. A small view bridge handles setup fields, history selection, Connections, banners, and transcript following.
+Sixteen MCP tools cover 104 actions in the cloud workspace and its native commands. They call the same recording, speaker, notes, export, and Keychain functions as the app. A small view bridge handles setup fields, history selection, Connections, banners, and transcript following.
 
 The implementation is in `frontend/src-tauri/src/agent_control/`, `frontend/src/components/agent-control/`, and `tools/agent-control/`. The macOS app and DMG rebuilt on November 14, 2026 include persistent access settings. The previous 33-action catalog has live acceptance coverage across the normal app and an isolated native key-test profile; the expanded library catalog has automated and local live coverage, including a completed AI-answer check on November 15. New installations start with agent access Off.
 
@@ -15,8 +15,9 @@ Inventory source: `CloudWorkspace.tsx`, `cloud/mod.rs`, `cloud/keys.rs`, `lib.rs
 | List microphones | `audio/list` | `get_audio_devices` |
 | Select the next microphone | `audio/select` or `recording/start.microphone` | Setup form; `cloud_start` |
 | Live microphone/Mac meters, elapsed time, warnings | `audio/diagnostics` | Existing `cloud-levels` events and `cloud_current` |
-| One-click recording; optional prepared title and participant suggestions | `meetings/new`, `meetings/prepare` or `recording/start` | Quick Start and sidebar start; `cloud_start` |
-| Start, pause, resume, stop | `recording/start`, `recording/pause`, `recording/resume`, `recording/stop` | `cloud_start`, `cloud_pause`, `cloud_stop` |
+| One-click recording; optional prepared title and participant suggestions | `meetings/new`, `meetings/prepare` or `recording/start` | Sticky recording controls; `cloud_start` |
+| Start, pause, resume, and stop in the upper-left controls | `recording/start`, `recording/pause`, `recording/resume`, `recording/stop` | `cloud_start`, `cloud_pause`, `cloud_stop` |
+| Highlight a speaker in the full transcript and step through their utterances | `workspace/focus_speaker`, `workspace/jump_speaker`, `workspace/get` | Same window callbacks; navigation pauses live following and reports the selected turn |
 | History and saved meeting selection | `meetings/list`, `meetings/get`, `meetings/open` | `cloud_list`, `cloud_get`; existing UI open handler |
 | Live/final transcript, word timings, revised speaker IDs | `meetings/transcript` | Current meeting snapshot and ordered turns |
 | Follow transcript; dismiss error or notice | `meetings/follow`, `meetings/dismiss` | Existing React state setters |
@@ -31,23 +32,28 @@ Inventory source: `CloudWorkspace.tsx`, `cloud/mod.rs`, `cloud/keys.rs`, `lib.rs
 | Remove a saved key (native command, no current button) | `connections/remove` | `cloud_remove_key` |
 | See agent actions and outcomes | `status/activity` | Bounded activity log in the **Agents** control |
 | Search library and view Trash | `meetings/library`, `meetings/search`; `workspace/get`, `workspace/set` for visible filters | `cloud_library`, `cloud_search`; shared React filters |
-| Edit title and participants during recording; edit saved transcript and notes | `meetings/update`, `meetings/edit_turn`, `notes/edit` | `cloud_edit`; shared version-checked edit and atomic persistence |
+| Edit title and participants during recording; edit saved transcript and notes | `meetings/update`, `meetings/edit_turn`, `meetings/edit_paragraph`, `meetings/edit_speaker_turn`, `notes/edit` | `cloud_edit`; shared version-checked edit and atomic persistence |
 | Trim, redact, restore a redacted passage, undo | `meetings/trim`, `meetings/redact`, `meetings/unredact`, `meetings/undo` | `cloud_edit`; original files and revision history retained |
 | Move to Trash and restore | `meetings/trash`, `meetings/restore` | `cloud_edit`; recoverable deletion, no purge action |
 | Click transcript to play; pause, seek, source, speed, close | `playback/get`, `playback/set`, `playback/close` | Shared playback controller and `cloud_audio`; state includes loading/error/end |
-| Copy/export notes, transcript, both; export edited audio | `export/text`, `export/audio` | `cloud_share`, `cloud_audio`; trims/redactions and notes-review guard |
+| Copy transcript as Markdown from its header; copy/export notes, transcript, both; export edited audio | `export/text`, `export/audio` | `cloud_share`, `cloud_audio`; trims/redactions and notes-review guard |
 | Open/close edit, share, Settings, chat panels | `workspace/get`, `workspace/set` | Shared window callbacks; direct edits use the same native commands |
-| Ask recordings, see streamed answer/history, cancel, retry | `chat/ask`, `chat/list`, `chat/cancel` | `cloud_chat_ask`, `cloud_chat_list`, `cloud_chat_cancel`; retry asks again |
+| Read or prepare the unsent question and its conversation scope in Ask | `chat/draft`, `chat/prepare` | Shared window draft. Both require Control. Preparing checks the revision, opens Ask, and leaves sending to the user. |
+| Ask all conversations or only the open recording, see the latest message and answer progress, cancel, retry | `chat/ask` without or with `meeting_id`, `chat/list`, `chat/cancel` | `cloud_chat_ask`, `cloud_chat_list`, `cloud_chat_cancel`; retry uses the original scope |
 | Connect Google Drive, choose storage, and set automatic transfers | `backup/connect`, `backup/settings`, `backup/configure`, `backup/choose_folder` | `cloud_backup_connect`, `cloud_backup_settings`, `cloud_backup_configure`, `cloud_backup_choose_folder` and `cloud-drive-connected`. Google sign-in requires a human. Control can set `drive_account` to the verified email with an empty folder or clear it with an empty string. |
 | Back up a stopped or interrupted recording, check progress, verify, or retry | `backup/start`, `backup/status` | `cloud_backup_start`, `cloud_backup_status`, `cloud-backup`. Control starts or retries a transfer. Read can inspect progress, errors, and the flags cloud_upload_verified, combined_verified, and local_audio_retained. Desktop folder backups retain WAVs and apply trims and redactions. |
 | Inspect MCP setup and connect clients | `clients/status`, `clients/setup` | `cloud_client_status`, `cloud_client_setup`; preserves other client configuration |
 | Merge live or saved speaker identities; undo merge | `speakers/merge`, `speakers/undo_merge`; `speakers/list` returns aliases and speaker edit version | `cloud_merge_speakers`, `cloud_undo_speaker_merge`; shared validation and persisted aliases; original provider IDs retained |
-| Recover saved transcript; cancel/retry and read progress | `recovery/start`, `recovery/cancel`, `recovery/status` | `cloud_recovery_start`, `cloud_recovery_cancel`, `cloud_get`; control required for provider requests, read for progress |
+| Recover saved transcript from the recording toolbar; cancel/retry and read progress | `recovery/start`, `recovery/cancel`, `recovery/status` | `cloud_recovery_start`, `cloud_recovery_cancel`, `cloud_get`; control required for provider requests, read for progress |
 | Resize/show/hide panels, pin transcript, choose notes interval | `workspace/preferences`, `workspace/configure` | `cloud_preferences`, `cloud_preferences_update`; same validated persisted settings and events for UI/tools |
 | Check setup before a meeting; cancel or retry | `audio/setup_status`, `audio/setup_start`, `audio/setup_cancel` | `cloud_setup_status`, `cloud_setup_start`, `cloud_setup_cancel`; shared capture exclusion, progress/events, Keychain unlock, discarded audio samples |
 | Read the transcript grouped by speaker, with inline live paragraph times, original turn IDs, and audio ranges | `workspace/transcript`; raw turns remain at `meetings/transcript` | Same `transcriptGroups`/`transcriptPage` functions rendered by `TranscriptPane` |
 | Read/collapse/expand the notes outline, including all nested nodes and future additions | `workspace/outline`, `workspace/outline_state`, `workspace/outline_set` | `cloud_outline`, `cloud_outline_update`; shared node validation, atomic per-meeting state, `cloud-outline` event |
 | Open View and speaker-management popovers | `workspace/get`, `workspace/set` with panel `view` or `speakers`; `speakers/rename`, `speakers/merge` perform edits | Shared controlled popovers and native speaker commands |
+| Open or close the private archive panel | `workspace/set`, `workspace/get` | Same workspace view, panel `archive` |
+| Browse, filter, and search local archive; read timestamped utterances | `archive/status`, `archive/search`, `archive/get` | `cloud_archive_action`; Read suffices; archive only includes eligible transcript text and reviewed notes |
+| Add an attended calendar event or private meeting record | `archive/add_event`, `archive/add_meeting` | Same native validation, local writes only |
+| Set meeting context/links or account context; confirm a person; open a source | `archive/save_details`, `archive/account_context`, `archive/assign_person`, `archive/open_source` | Same local metadata and validation; Control required |
 | Read calendar privacy notice; open the public privacy policy | `calendar/status`, `calendar/privacy` | Shared native disclosure and fixed HTTPS URL; reading needs Read, opening a browser needs Control |
 | Google account status, selected calendars, upcoming events, sync/sign-in errors | `calendar/status` | `cloud_calendar_action`; tokens never returned; account-specific errors and selections |
 | Configure Desktop OAuth client; add/reconnect Google accounts; cancel pending sign-in | `calendar/import_client`, `calendar/configure_client`, `calendar/connect`, `calendar/cancel` | `cloud_calendar_action`; Keychain, system-browser PKCE/loopback OAuth, human Google consent |
@@ -73,7 +79,7 @@ The app listens on an owner-only Unix socket:
 
 The directory is `0700`, the socket is `0600`, and the listener checks peer ownership. There is no TCP listener, browser endpoint, or network binding. The stdio bridge verifies socket ownership and permissions before connecting. It refuses symlinks and unsafe permissions.
 
-New installations start with agent access **Off**. In the sidebar, **Agents** lets the human choose **Off**, **Read only**, or **Control**. The choice applies to processes under that macOS account and survives app restarts until the human changes it. Only the main local app window can change it; no agent tool grants itself access. Disabling access rejects queued operations that have not started. An operation already underway can finish.
+New installations start with agent access **Off**. In Settings, **Agents** lets the human choose **Off**, **Read only**, or **Control**. The choice applies to processes under that macOS account and survives app restarts until the human changes it. Only the main local app window can change it; no agent tool grants itself access. Disabling access rejects queued operations that have not started. An operation already underway can finish.
 
 The setting is stored atomically in `agent-control/access.json`, with file permissions `0600` inside the private `0700` agent directory. Missing settings mean Off. Invalid or unsafe settings fail closed to Off and show a recovery message. A failed save leaves the current grant unchanged and reports an error. The file contains only a format version and access level, never keys or meeting content.
 
@@ -85,7 +91,7 @@ Keys are write-only inputs to `connections/save`. Connection results allow only 
 
 `recording/start` accepts `title`, `participants`, and `microphone`. Omitted values mean a generated title, no suggestions, and the system-default microphone. Setup preparation changes what the human sees before their next start; agent starts use the supplied arguments.
 
-Pause, resume, and stop require `expected_meeting_id`, checked against the active meeting before invoking the shared command. Agent mutations are serialized. Human commands retain their existing native behavior. The API does not add an atomic session-ID guard to the underlying capture implementation.
+Pause, resume, and stop require `expected_meeting_id`. The shared capture command resolves that ID against the session holding the devices. The workspace passes the displayed meeting ID, and tray commands target the current session. Agent mutations are serialized.
 
 Start, stop, and notes refresh return acceptance, not completion. Poll `status/get`, `meetings/get`, or `notes/get` to observe connection, finishing, completion, and notes errors. A stopped meeting can still be producing its final notes. Pausing keeps the provider sessions open.
 
@@ -224,9 +230,13 @@ Local builds use the installed Apple Development identity instead of an ad-hoc s
 
 ## Live workspace — 0.4.3
 
-The compact View menu controls panel visibility and independent scrolling. Library, transcript/notes, and Ask dividers preview their size while dragging and save on release; arrow keys also resize them. Speaker management is a popover. Consecutive turns from the same confirmed speaker share a sticky heading. Presentation-only sentence grouping retains source turn IDs and audio ranges for playback, edits, and redaction. Follow live observes both content growth and pane resizing; upward scrolling pauses it until resumed.
+Meetings in the sticky top bar opens the left drawer. Its visibility and width use `workspace/configure` with `sidebar_visible` and `sidebar_width`. New settings start with the drawer closed. The View menu controls transcript and notes visibility and independent scrolling. The drawer, transcript/notes, and Ask dividers preview their size while dragging and save on release; arrow keys also resize them. Speaker management is a popover. Consecutive turns from the same confirmed speaker share a sticky heading. Presentation-only sentence grouping retains source turn IDs and audio ranges for playback, edits, and redaction. Follow live observes both content growth and pane resizing; upward scrolling pauses it until resumed.
 
 Outline state is stored per recording in `outline-state.json`. Collapse all also collapses newly added nodes; individual overrides survive updates and restart. Existing heading-collapse preferences seed the new state on upgrade. Heading and parent-item IDs tolerate punctuation, case changes, and unrelated reordering. A substantially renamed label receives a new ID and uses the current default. Notes generation is instructed to retain labels. A pre-update scroll anchor keeps the current section in view when content above it changes.
+
+Clipboard exports from the app and its agent tools use UTF-8, including Markdown punctuation, currency, and speaker names. The microphone keeps its `me` ID. Its default display name is Chad, including for recordings saved with the old `ME` label.
+
+Formatted outline labels, including a bold decision followed by plain text, wrap together beside a single disclosure control. Its node ID, accessible label, and saved expansion state apply to the whole item.
 
 Agents read grouped passages with `workspace/transcript`, visible nodes with `workspace/outline`, and persisted state with `workspace/outline_state`. `workspace/outline_set` uses the same validation, storage, and UI event as human controls. Visible outline operations require the recording to be open and loaded; invalid or stale node IDs return an error. `workspace/set` opens View or Speakers and awaits persisted panel changes. Schemas declare read/control permissions for all 75 actions across 14 tools.
 
@@ -247,7 +257,7 @@ Limits: live-follow growth and refresh scroll anchoring have deterministic compo
 
 ## Record first — 0.4.4
 
-Both the welcome screen and sidebar start recording immediately, using the selected microphone plus Mac audio. A blank title gets the existing local date/time default. The setup form is replaced by one primary action and an input selector; connection and permission checks remain in Connections. Agent-prepared title and participant suggestions remain visible on the welcome screen and are used when starting there. Sidebar Start recording starts a fresh, unnamed session.
+Start recording is in the sticky top bar and uses the selected microphone and Mac audio. From recording home it uses the prepared title and participants. Starting from a saved meeting creates a fresh session with the local date and time as its default title. Connections contains the permission and audio check.
 
 Clicking the title opens the shared details editor during connecting, recording, or pause. `meetings/update` uses the same version check, input validation, persistence, and events. `workspace/set` with panel `details` opens that editor during capture, and `status/get` reports live participant editing supported. No voice identity is inferred from participants. Edits wait during finalization; destructive and audio edits still require an idle recording.
 
@@ -294,16 +304,64 @@ Evidence: `target/partyline-045-calendar-acceptance.json`, `target/partyline-045
 
 Ask recordings sends with Enter and inserts a newline with Shift+Enter. IME composition, held Enter, blank questions, and an active request cannot submit another answer. Keyboard and button submissions share the existing `cloud_chat_ask` path; the MCP `chat.ask` permission remains Control.
 
+Opening Ask recordings lands on the last item returned by `chat/list`, which lists oldest to newest. The panel follows new and growing replies from both the app and agents. Scrolling is local to the chat viewport.
+
+Ask searches all recordings outside Trash by default. Open a recording to switch to **This conversation**. Changing the open recording resets the composer to **All conversations**. Agents choose the same scope per request through `chat/ask`. Omit `meeting_id` for all recordings or supply the recording ID to scope the question. `chat/list` reports the submitted scope as `meeting_id` on each reply.
+
 `cloud_chat_list` and MCP `chat.list` now return `cited_source_indices` for each reply: unique, one-based source numbers in answer order. The UI renders only those source links. Original source order, citation numbers, and playback positions remain intact, including saved answers. Full retrieval context remains available in `sources` for agent inspection. Listing remains Read; the native adapter and permission rules are unchanged.
 
 Behavior checks cover actual composer callbacks, source link rendering and playback targets, and native citation selection. No new tool action or unsupported behavior was introduced.
 
 Google setup on November 17, 2026: PartyLine's OAuth audience now shows **In production**. Homepage, privacy, and terms are published at `https://heychad.github.io/partyline/`; the repository is `heychad/partyline`. Google verification has not been completed; the console retains its unverified-app user cap. Production removes the testing-mode seven-day expiration for new offline grants. Whether existing testing-issued grants inherit that change was not verified; an existing account may need one final reconnect. No grants were revoked or permissions expanded during publication.
 
-### Notes settings
-
-The summary length setting uses Brief, Standard, or Extended guidance for both live and final notes. Brief captures outcomes and commitments. Standard adds topic context and open questions. Extended adds supported examples, tradeoffs, and steps. Each setting adapts to the content without a transcript ratio or a PartyLine output-token cap. The existing values `balanced` and `detailed` remain the stored and returned values for Standard and Extended. Both label sets are accepted in `workspace/configure`. Long inputs are summarized in chronological sections, then combined. If Terra cannot combine already completed sections within its capacity, they are kept together in order. `notes/get` returns the same progress displayed in Notes. Previously saved notes are replaced only after every section succeeds. Tools use the same saved settings through `workspace/configure` with `notes_seconds` and `notes_length`.
 
 ### Google verification privacy disclosure
 
 The Calendar panel displays the `privacy` notice from `calendar/status` before sign-in. It explains access, optional processing by OpenAI and AssemblyAI, and what stays after disconnecting. Opening the policy uses `calendar/privacy` with Control access. The native command opens a fixed HTTPS address. The UI and agent both report an error if the browser fails to open.
+
+### Notes settings and direct transcript actions
+
+The Notes popover uses 1, 3, 5, or 10 minutes, plus Manual. Manual runs on request, including after Stop. The summary length setting uses Brief, Standard, or Extended guidance for both live and final notes. Brief captures outcomes and commitments. Standard adds topic context and open questions. Extended adds supported examples, tradeoffs, and steps. Each setting adapts to the content without a transcript ratio or a PartyLine output-token cap. The existing values `balanced` and `detailed` remain the stored and returned values for Standard and Extended. Both label sets are accepted in `workspace/configure`. Long inputs are summarized in chronological sections, then combined. If Terra cannot combine already completed sections within its capacity, they are kept together in order. `notes/get` returns the same progress displayed in Notes. Previously saved notes are replaced only after every section succeeds. Tools use the same saved settings through `workspace/configure` with `notes_seconds` and `notes_length`. Settings load migrates the old 30-second and 2-minute presets to 1 and 3 minutes while preserving the rest of the layout.
+
+Each saved speaker heading has a playable timestamp and one pair of edit and redact icons. Edit opens the consecutive paragraphs under that heading. Saving the changed paragraphs creates one undo step. Redact opens the speaker turn’s full interval for confirmation and silences every voice in that interval in shared audio. Agents get the group ID and paragraph parts from `workspace/transcript`. Use `workspace/set` with that `group_id` and panel `speaker_turn` or `redact` to open the same dialog. Use `meetings/edit_speaker_turn` with the current version, group ID, and changed paragraph IDs and text to save, or `meetings/redact` to confirm a time range. Clicking a sentence plays from its own timestamp. The player highlights the current sentence, or the whole timed passage when sentence timings are unavailable. `playback/get` exposes the same current_passage, including while paused. Gaps and redacted audio clear it. `meetings/follow` toggles scrolling independently of the highlight. Copy transcript uses `export/text` with `content: "transcript"`, `format: "markdown"`, and `clipboard: true`. Markdown places each shareable passage in its own paragraph with a speaker and timestamp. If trims and redactions exclude the whole transcript, copying reports an error and leaves the clipboard intact.
+
+New live streams and recovery requests default to English for both inputs. The live stream keeps the same AssemblyAI model and speaker labeling. `status/get` exposes the language as `transcription_language`. Saved transcript text stays as recorded until the user edits it or requests recovery.
+
+### Background processing and edited notes
+
+After Stop, the capture slot becomes available when the local audio worker has closed both tracks. The previous recording shows its processing state until transcription and notes finish. `status/get` separates capture state from `processing_meeting_ids`. Closing PartyLine drains both sets of jobs. Pause and Stop target the recording ID to avoid acting on a later recording.
+
+Terra regenerates notes from the edited transcript whenever notes require review. Previous notes remain saved until a complete replacement succeeds, and stay ineligible for export and archive search while review is required. When a provider request reaches capacity, PartyLine summarizes smaller sections and preserves every completed section during consolidation. Other failures surface an actionable message without logging transcript text or credentials.
+
+### Private SQLite meeting archive
+
+PartyLine owns the database at `~/Library/Application Support/com.heychad.partyline/archive/partyline.sqlite`. Recording JSON and WAV files remain the originals. The app indexes completed and interrupted recordings, eligible utterances after trim and redaction, and approved summaries. Trash and notes that require review disappear from archive search. Edits and recovery refresh the derived index while preserving manually recorded context and confirmed people. Archive tools refresh the index before returning search results. Agents can use Read access without a write grant.
+
+Search uses literal word phrases, with optional date, context, source account, and confirmed person filters. Results with a local recording and timestamp support `playback/set`; the archive UI uses the same playback path. Calendar deduplication uses an iCalendar UID plus the occurrence start when available. Shared calendars can be assigned a context; a manual context overrides the suggestion while retaining the source account. Attended meetings without local audio are added explicitly. Existing Gemini notes and recording links can be saved locally or detected from recognizable Google Calendar attachments. PartyLine does not change Drive permissions, write to calendar invitations, or send emails from the archive. Voice enrollment and voiceprint matching are unsupported; person assignments are explicit.
+
+The installed 0.4.10 build passed phrase search, transcript pagination, timestamp seek, speaker navigation, and notes preference checks through the packaged MCP bridge. The archive UI found the same test passage and displayed its playback link. SQLite integrity and foreign-key checks passed, and existing recording and revision files matched their preinstall snapshots. The configured Codex and Claude Code bridge was refreshed from the signed bundle. The release leaves the separate Google verification change on hold.
+
+The audio-session and Terra stream regression tests use synthetic inputs. The original Terra event was not retained. Back-to-back microphone capture and a paid Terra refresh were outside this live acceptance run.
+
+
+## Desktop workspace acceptance
+
+| Human action or state | Agent equivalent |
+| --- | --- |
+| Open recording home with the PartyLine wordmark. Start from the top bar or open a recent meeting. | `meetings/new`, `recording/start`, `meetings/list`, `meetings/open` |
+| Pause, resume, or stop. Read the recording state and elapsed time while another panel is open. | `recording/pause`, `recording/resume`, `recording/stop`, `status/get` |
+| Open or dismiss Meetings, search, and select a result. | `workspace/configure` with `sidebar_visible`, `workspace/set` with `query` or `trash`, and `meetings/open` |
+| Read timestamped passages grouped by speaker. During recording, later paragraph times appear inline. In a saved recording, play, edit, or redact a passage and copy Markdown. | `workspace/transcript`, `playback/set`, `meetings/edit_turn`, `meetings/redact`, and `export/text` |
+| Collapse and expand notes. Open Ask, choose a conversation scope, and read the latest reply. | `workspace/outline_set`, `workspace/set` with `panel: "chat"`, `chat/ask`, and `chat/list` |
+| Open Archive, Calendar, or Settings. Open Connections within Settings. | `workspace/set` with the matching panel and `connections/open`. `workspace/get` reports the panel and `status/get` reports the connections dialog. |
+
+Escape closes a drawer or dialog. A modal keeps keyboard focus inside it. Closing Ask keeps the unsent draft and its scope in the window. With Control, agents can read the window draft through `chat/draft` and prepare a revision-checked replacement through `chat/prepare`. Draft text stays in memory and is excluded from general status and activity logs. Keyboard focus and text selection are presentation state. Only the human can grant agent access in Settings.
+
+The browser acceptance test mounts the production frontend with disposable meetings and a local audio sample. It checks drawer hit targets, keyboard navigation, modal focus, capture states, source-specific edits and redactions, playback speed, Markdown copy, notes, chat scope and scrolling, calendar, archive, and agent-opened panels. It never opens the user's library or contacts an AI provider.
+
+```sh
+pnpm --dir frontend build
+npm ci --prefix tools/agent-control/tests/browser --ignore-scripts
+tools/agent-control/tests/browser/node_modules/.bin/playwright install chromium webkit
+node tools/agent-control/tests/browser/workspace.cjs frontend/out
+```

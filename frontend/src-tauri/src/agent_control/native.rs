@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::{io::AsyncWriteExt, sync::oneshot};
+use tokio::sync::oneshot;
 
 pub struct Native {
     pub app: AppHandle,
@@ -121,6 +121,8 @@ impl Backend for Native {
         let action = arguments["action"].as_str().ok_or("Missing action.")?;
         let id = text(&arguments, "id");
         match (tool, action) {
+            ("partyline_archive", "status" | "search" | "get" | "save_details" | "account_context" | "add_event" | "add_meeting" | "assign_person" | "open_source") =>
+                crate::cloud::searchable_archive::cloud_archive_action(self.app.clone(),arguments).await,
             ("partyline_calendar", "status" | "privacy" | "import_client" | "configure_client" | "connect" | "cancel" | "refresh" | "select" | "disconnect" | "detection_configure" | "dismiss") => {
                 crate::cloud::calendar::cloud_calendar_action(self.app.clone(),arguments).await
             }
@@ -142,6 +144,8 @@ impl Backend for Native {
                     json!({"app":"PartyLine","version":env!("CARGO_PKG_VERSION"),"current":current,
                     "view":self.view.lock().unwrap().clone(),
                     "connections":{"assemblyai":keys.assemblyai,"openai":keys.openai},
+                    "transcription_language":crate::cloud::DEFAULT_TRANSCRIPTION_LANGUAGE,
+                    "processing_meeting_ids":crate::cloud::processing_ids(),
                     "capabilities":{"transcript_text_edit":true,"live_input_switch":false,
                         "meeting_delete":true,"recoverable_trash":true,"trim":true,"redaction":true,"playback":true,"drive_mix":true,
                         "live_participant_list_edit":true,"google_calendar":true,"meeting_detection":true,"update_check":false},
@@ -220,10 +224,20 @@ impl Backend for Native {
             ("partyline_recovery", "cancel") => crate::cloud::recovery::cloud_recovery_cancel(self.app.clone(),id).await,
             ("partyline_meetings", "library") => crate::cloud::operations::cloud_library(self.app.clone(),arguments["trash"].as_bool().unwrap_or(false),text(&arguments,"query")).await,
             ("partyline_meetings", "search") => crate::cloud::operations::cloud_search(self.app.clone(),text(&arguments,"query"),arguments["limit"].as_u64().unwrap_or(50) as usize).await,
-            ("partyline_meetings", "update" | "edit_turn" | "trim" | "redact" | "unredact" | "trash" | "restore" | "undo") => {
+            ("partyline_meetings", "update" | "edit_turn" | "edit_paragraph" | "edit_speaker_turn" | "trim" | "redact" | "unredact" | "trash" | "restore" | "undo") => {
                 use crate::cloud::library::Edit;
                 let edit=match action {
                     "update"=>Edit::Details{title:text(&arguments,"title"),participants:arguments["participants"].as_array().unwrap().iter().map(|p|p.as_str().unwrap().to_owned()).collect()},
+                    "edit_speaker_turn"=>{
+                        let mut check = arguments.clone();
+                        check["action"] = json!("speaker_changes");
+                        let selected = self.ui("workspace",check).await?;
+                        Edit::SpeakerTurn { changes:serde_json::from_value(selected["changes"].clone()).map_err(|_| "Invalid speaker turn changes.")? }
+                    },
+                    "edit_paragraph"=>Edit::Paragraph{
+                        parts:serde_json::from_value(arguments["parts"].clone()).map_err(|_| "Invalid paragraph selection.")?,
+                        text:text(&arguments,"text"),
+                    },
                     "edit_turn"=>Edit::Transcript{turn_id:text(&arguments,"turn_id"),text:text(&arguments,"text"),start:arguments["start"].as_f64(),end:arguments["end"].as_f64()},
                     "trim"=>Edit::Trim{start:arguments["start"].as_f64().unwrap(),end:arguments["end"].as_f64().unwrap()},
                     "redact"=>Edit::Redact{start:arguments["start"].as_f64().unwrap(),end:arguments["end"].as_f64().unwrap()},
@@ -244,7 +258,7 @@ impl Backend for Native {
             ("partyline_workspace", "preferences") => Ok(json!(crate::cloud::preferences::cloud_preferences(self.app.clone()))),
             ("partyline_workspace", "configure") => Ok(json!(crate::cloud::preferences::cloud_preferences_update(self.app.clone(),arguments["patch"].clone()).await?)),
             ("partyline_workspace", "get") => Ok(json!({"workspace":self.view.lock().unwrap().get("workspace").cloned().unwrap_or(Value::Null)})),
-            ("partyline_workspace", "set" | "outline" | "transcript") => self.ui("workspace",arguments).await,
+            ("partyline_workspace", "set" | "outline" | "transcript" | "focus_speaker" | "jump_speaker") => self.ui("workspace",arguments).await,
             ("partyline_workspace", "outline_state") => Ok(json!(crate::cloud::preferences::cloud_outline(self.app.clone(),id).await?)),
             ("partyline_workspace", "outline_set") => {
                 // The window checks the requested meeting and node against its rendered outline.
@@ -253,6 +267,7 @@ impl Backend for Native {
                 let change = serde_json::from_value(arguments["change"].clone()).map_err(|_| "Invalid outline change.")?;
                 Ok(json!(crate::cloud::preferences::cloud_outline_update(self.app.clone(),id,change).await?))
             },
+            ("partyline_chat", "draft" | "prepare") => self.ui("chat_draft", arguments).await,
             ("partyline_chat", "list") => crate::cloud::chat::cloud_chat_list(self.app.clone()).await,
             ("partyline_chat", "ask") => {
                 let mut result=crate::cloud::chat::cloud_chat_ask(self.app.clone(),text(&arguments,"question"),arguments["meeting_id"].as_str().map(String::from)).await?;
@@ -331,9 +346,9 @@ impl Backend for Native {
             ("partyline_recording", "pause" | "resume" | "stop") => {
                 let id = self.expected(&arguments).await?;
                 if action == "stop" {
-                    crate::cloud::cloud_stop().await?;
+                    crate::cloud::cloud_stop(Some(id.clone())).await?;
                 } else {
-                    crate::cloud::cloud_pause(action == "pause").await?;
+                    crate::cloud::cloud_pause(action == "pause", Some(id.clone())).await?;
                 }
                 Ok(json!({"accepted":true,"meeting_id":id}))
             }
@@ -384,26 +399,8 @@ impl Backend for Native {
             ("partyline_export", "markdown" | "copy") => {
                 let markdown = crate::cloud::cloud_export(self.app.clone(), id.clone()).await?;
                 if action == "copy" {
-                    let mut child = tokio::process::Command::new("/usr/bin/pbcopy")
-                        .stdin(std::process::Stdio::piped())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn()
-                        .map_err(|_| "Export saved, but the clipboard could not be opened.")?;
-                    let mut input = child.stdin.take().ok_or("Clipboard input unavailable.")?;
-                    input
-                        .write_all(markdown.as_bytes())
-                        .await
-                        .map_err(|_| "Export saved, but clipboard copy failed.")?;
-                    drop(input);
-                    if !child
-                        .wait()
-                        .await
-                        .map_err(|_| "Clipboard copy failed.")?
-                        .success()
-                    {
-                        return Err("Export saved, but clipboard copy failed.".into());
-                    }
+                    crate::cloud::operations::copy(&markdown).await
+                        .map_err(|e| format!("Export saved. {e}"))?;
                     let _ = self.ui("copied", json!({})).await;
                 }
                 Ok(

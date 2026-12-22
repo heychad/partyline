@@ -133,7 +133,7 @@ fn sample(schema: &Value) -> Value {
     }
     match schema["type"].as_str().unwrap_or("") {
         "string" if schema["format"] == "uuid" => json!("a1a1a1a1-1111-4111-8111-111111111111"),
-        "string" => json!("test"),
+        "string" => json!("x".repeat(schema["minLength"].as_u64().unwrap_or(1) as usize)),
         "boolean" => json!(true),
         "integer" | "number" => schema.get("minimum").cloned().unwrap_or(json!(0)),
         "array" => json!((0..schema["minItems"].as_u64().unwrap_or(0)).map(|_|sample(&schema["items"])).collect::<Vec<_>>()),
@@ -158,7 +158,7 @@ async fn every_action_obeys_its_permission_and_rejects_unknown_arguments() {
     for tool in tools() {
         for schema in tool["inputSchema"]["oneOf"].as_array().unwrap() {
             let mut args = sample(schema);
-            assert!(valid(&tool["inputSchema"], &args));
+            assert!(valid(&tool["inputSchema"], &args), "Invalid sample for {}/{}", tool["name"], args["action"]);
             let action = args["action"].as_str().unwrap();
             let expected = tool["_meta"]["partyline/permissions"][action] == "read";
             let result = service
@@ -438,7 +438,7 @@ async fn recovery_merging_and_preferences_require_control_and_validate_inputs() 
  service.set_access(Access::Control);
  assert!(service.execute(request("workspace",json!({"action":"configure","patch":{"notes_seconds":3}}))).await.is_err());
  assert!(service.execute(request("recovery",json!({"action":"start","id":id,"channel":"invalid","expected_version":0}))).await.is_err());
- assert!(service.execute(request("workspace",json!({"action":"configure","patch":{"notes_seconds":120,"sidebar_visible":false}}))).await.is_ok());
+ assert!(service.execute(request("workspace",json!({"action":"configure","patch":{"notes_seconds":180,"notes_length":"detailed","sidebar_visible":false}}))).await.is_ok());
  for style in ["brief","standard","extended","balanced","detailed"] {
   assert!(service.execute(request("workspace",json!({"action":"configure","patch":{"notes_length":style}}))).await.is_ok());
  }
@@ -478,6 +478,40 @@ async fn calendar_read_control_and_secret_audit_match_the_shared_service() {
  let activity=serde_json::to_string(&service.activity()).unwrap();assert!(!activity.contains("NEVER-LOG-THIS"));assert!(!activity.contains("fixture.apps"));
  assert!(service.execute(request("calendar",json!({"action":"select","account_id":"one","calendar_ids":"primary"}))).await.is_err());
  assert!(service.execute(request("calendar",json!({"action":"detection_configure","enabled":"yes"}))).await.is_err());
+}
+
+#[tokio::test]
+async fn editing_a_combined_paragraph_requires_control_and_valid_source_parts() {
+    let backend = Arc::new(Fake::default());
+    let service = Service::new(backend.clone());
+    let args=json!({"action":"edit_paragraph","id":"01234567-89ab-4def-8123-456789abcdef",
+        "text":"Updated paragraph","parts":[{"turn_id":"one","first":0,"count":2}],"expected_version":1});
+    service.set_access(Access::Read);
+    assert!(service.execute(request("meetings",args.clone())).await.is_err());
+    service.set_access(Access::Control);
+    let mut invalid=args.clone();
+    invalid["parts"][0]["count"]=json!(0);
+    assert!(service.execute(request("meetings",invalid)).await.is_err());
+    assert!(backend.calls.lock().unwrap().is_empty());
+    assert!(service.execute(request("meetings",args.clone())).await.is_ok());
+    assert_eq!(backend.calls.lock().unwrap()[0].1,args);
+}
+
+#[tokio::test]
+async fn speaker_heading_edit_requires_control_and_a_versioned_group() {
+    let backend = Arc::new(Fake::default());
+    let service = Service::new(backend.clone());
+    let args = json!({"action":"edit_speaker_turn","id":"01234567-89ab-4def-8123-456789abcdef",
+        "group_id":"one","expected_version":0,"changes":[{"paragraph_id":"one@0","text":"Corrected."}]});
+    service.set_access(Access::Read);
+    assert!(service.execute(request("meetings",args.clone())).await.is_err());
+    service.set_access(Access::Control);
+    let mut invalid = args.clone();
+    invalid.as_object_mut().unwrap().remove("group_id");
+    assert!(service.execute(request("meetings",invalid)).await.is_err());
+    assert!(backend.calls.lock().unwrap().is_empty());
+    assert!(service.execute(request("meetings",args.clone())).await.is_ok());
+    assert_eq!(backend.calls.lock().unwrap()[0].1,args);
 }
 
 #[tokio::test]

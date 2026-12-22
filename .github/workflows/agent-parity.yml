@@ -82,3 +82,9 @@ jobs:
         run: node --test tools/agent-control/tests/*.test.mjs
       - name: Check frontend types
         run: pnpm --dir frontend exec tsc --noEmit --incremental false
+      - name: Test the rendered meeting workspace
+        run: |
+          pnpm --dir frontend build
+          npm ci --prefix tools/agent-control/tests/browser --ignore-scripts
+          tools/agent-control/tests/browser/node_modules/.bin/playwright install --with-deps chromium
+          PARTYLINE_UX_ENGINES=chromium node tools/agent-control/tests/browser/workspace.cjs frontend/out

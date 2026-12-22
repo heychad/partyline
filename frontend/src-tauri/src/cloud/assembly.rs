@@ -33,6 +33,7 @@ async fn open_at(
         q.append_pair("sample_rate", "48000")
             .append_pair("encoding", "pcm_s16le")
             .append_pair("speech_model", "universal-3-6-pro")
+            .append_pair("language_codes", &json!([super::DEFAULT_TRANSCRIPTION_LANGUAGE]).to_string())
             .append_pair("mode", "balanced")
             .append_pair("continuous_partials", "true");
         if remote {
@@ -266,6 +267,10 @@ mod tests {
                     assert_eq!(request.headers()["Authorization"], "test-only-key");
                     let query = request.uri().query().unwrap();
                     assert!(query.contains("speaker_labels=true"));
+                    let language = url::form_urlencoded::parse(query.as_bytes())
+                        .find(|(name, _)| name == "language_codes")
+                        .map(|(_, value)| value.into_owned());
+                    assert_eq!(language.as_deref(), Some(r#"["en"]"#));
                     assert!(!query.contains("max_speakers"));
                     assert!(!query.contains("test-only-key"));
                     Ok(response)

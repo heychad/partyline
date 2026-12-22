@@ -65,13 +65,13 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 fn pause_recording_handler<R: Runtime>(_app: &AppHandle<R>) {
-    tauri::async_runtime::spawn(async { let _ = crate::cloud::cloud_pause(true).await; });
+    tauri::async_runtime::spawn(async { let _ = crate::cloud::cloud_pause(true, None).await; });
 }
 fn resume_recording_handler<R: Runtime>(_app: &AppHandle<R>) {
-    tauri::async_runtime::spawn(async { let _ = crate::cloud::cloud_pause(false).await; });
+    tauri::async_runtime::spawn(async { let _ = crate::cloud::cloud_pause(false, None).await; });
 }
 fn stop_recording_handler<R: Runtime>(_app: &AppHandle<R>) {
-    tauri::async_runtime::spawn(async { let _ = crate::cloud::cloud_stop().await; });
+    tauri::async_runtime::spawn(async { let _ = crate::cloud::cloud_stop(None).await; });
 }
 
 fn check_updates_handler<R: Runtime>(app: &AppHandle<R>) {

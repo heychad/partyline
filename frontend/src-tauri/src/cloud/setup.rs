@@ -32,8 +32,8 @@ pub fn cloud_setup_cancel()->SetupStatus{
 pub async fn cloud_setup_start(app:AppHandle,microphone:Option<String>)->Result<SetupStatus,String>{
     if crate::audio::recording_commands::is_recording().await{return Err("Finish the recording before checking setup.".into());}
     {
-        let active=super::ACTIVE.lock().unwrap();
-        if active.is_some()||RUNNING.swap(true,Ordering::SeqCst){return Err("Finish the recording or current setup check first.".into());}
+        let sessions=super::SESSIONS.lock().unwrap();
+        if !sessions.available()||RUNNING.swap(true,Ordering::SeqCst){return Err("Finish the recording or current setup check first.".into());}
     }
     let cancel=CancellationToken::new();
     *CANCEL.get_or_init(||Mutex::new(None)).lock().unwrap()=Some(cancel.clone());
