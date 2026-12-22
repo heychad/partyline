@@ -22,3 +22,9 @@ Agent parity is part of the definition of done.
 - A feature is incomplete until its agent equivalent and tests work. Report unresolved parity gaps in the handoff and PR description.
 
 The checks and their limits are documented in the inventory's **Maintenance and CI** section. Use the isolated tests while a recording is active. Do not launch, restart, repackage over, or change the running app to validate a source change during a recording.
+
+## Build storage
+
+- Stage isolated releases with `python3 scripts/stage-release-source.py SOURCE DESTINATION`. Choose the reviewed source tree for that release. The script skips build output and links the source tree’s installed frontend dependencies.
+- Reuse the workspace’s `target/` for release builds. For standalone Rust checks, share `CARGO_TARGET_DIR="$repo/target/checks"` across runs, with `repo` set to the PartyLine checkout. Set `CARGO_INCREMENTAL=0` for one-off checks.
+- After installation and verification, remove the staging tree’s generated frontend output and redundant app copies. Keep the current signed DMG, one verified rollback app, and any source or test evidence that exists only in the staging tree. Check active builds and previews before pruning.
