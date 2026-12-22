@@ -120,7 +120,7 @@ async fn run(
             let url = upload["upload_url"]
                 .as_str()
                 .ok_or("No upload URL returned.")?;
-            let response=client.post("https://api.assemblyai.com/v2/transcript").header("authorization",&key).json(&json!({"audio_url":url,"speech_models":["universal-3-pro","universal-2"],"speaker_labels":*ch=="remote","language_code":super::DEFAULT_TRANSCRIPTION_LANGUAGE})).send().await.map_err(|_|"Transcription submission was not confirmed. Check the provider before retrying to avoid a duplicate job.")?;
+            let response=client.post("https://api.assemblyai.com/v2/transcript").header("authorization",&key).json(&json!({"audio_url":url,"speech_models":["assemblyai-stt-3-7"],"disfluencies":false,"speaker_labels":*ch=="remote","language_code":super::DEFAULT_TRANSCRIPTION_LANGUAGE})).send().await.map_err(|_|"Transcription submission was not confirmed. Check the provider before retrying to avoid a duplicate job.")?;
             let result = request(response).await?;
             let id = result["id"]
                 .as_str()

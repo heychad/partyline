@@ -40,6 +40,7 @@ A list of invitees only tells us who might be present. Screenshots and active-sp
 ## Provider configuration
 
 - [AssemblyAI streaming](https://www.assemblyai.com/docs/streaming/api-spec/streaming-websocket): `assemblyai-stt-3-7-realtime`, balanced mode, 100 ms PCM frames. Remote speaker labels are final when each turn ends; the model does not revise earlier labels. No expected speaker count is sent.
+- [AssemblyAI file transcription](https://www.assemblyai.com/docs/pre-recorded-audio/assemblyai-stt-3-7-migration-guide), used by Recover transcript: `assemblyai-stt-3-7`, English, with `disfluencies: false` because this model keeps filler words by default. Speaker labels are requested for Mac audio only.
 - [Speaker labels](https://www.assemblyai.com/docs/streaming/label-speakers-and-separate-channels): microphone and Mac audio use separate sessions. Word-level speaker changes are preserved.
 - [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra): Responses API, `store: false`, streaming Markdown, no reasoning for live notes and low reasoning for final notes. Live updates use existing notes and new transcript when possible; corrected transcripts and final summaries use the full transcript.
 
