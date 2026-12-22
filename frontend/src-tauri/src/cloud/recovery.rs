@@ -129,6 +129,9 @@ async fn run(
                 .header("authorization", &key)
                 .header("content-type", "application/octet-stream")
                 .header("content-length", bytes)
+                // A long call is hundreds of megabytes, so a slow or shared connection
+                // needs far more than the client's five minutes. It can be cancelled.
+                .timeout(Duration::from_secs(3600))
                 .body(reqwest::Body::wrap_stream(ReaderStream::new(file)))
                 .send()
                 .await
