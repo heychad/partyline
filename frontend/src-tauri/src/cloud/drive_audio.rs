@@ -15,6 +15,9 @@ const RCLONE: &str = "/opt/homebrew/bin/rclone";
 const FFMPEG: &str = "/opt/homebrew/bin/ffmpeg";
 const OFFLINE: &str =
     "Couldn’t reach Google Drive. Check your connection and reconnect PartyLine in Settings.";
+// FFmpeg 9.0 and older leave up to 46 samples of end padding when a track ends just past an
+// MP3 frame. Anything shorter than the source, or a whole frame longer, is wrong.
+const MP3_FRAME: u64 = 1152;
 const MISMATCH: &str = "Drive audio could not be verified. Check both tracks in Drive and retry.";
 const CONVERT: &str = "Couldn’t verify the MP3 audio. Check FFmpeg and free space, then retry.";
 
@@ -636,8 +639,24 @@ fn validate_mp3(mp3: &Path, frames: u32, rate: u32) -> Result<(), String> {
         .spawn()
         .map_err(|_| CONVERT)?;
     let bytes = io::copy(&mut child.stdout.take().ok_or(CONVERT)?, &mut io::sink());
-    if !child.wait().is_ok_and(|s| s.success()) || bytes.map_err(|_| CONVERT)? != frames as u64 * 2
+    let bytes = bytes.map_err(|_| CONVERT)?;
+    let expected = frames as u64 * 2;
+    if !child.wait().is_ok_and(|s| s.success())
+        || !(expected..expected + MP3_FRAME * 2).contains(&bytes)
     {
+        return Err(CONVERT.into());
+    }
+    Ok(())
+}
+fn decode(mp3: &Path, wav: &Path, frames: u32, rate: u32) -> Result<(), String> {
+    run(
+        ffmpeg(mp3)
+            .args(["-af", &format!("atrim=end_sample={frames}")])
+            .args(["-c:a", "pcm_s16le", "-fflags", "+bitexact"])
+            .arg(wav),
+        CONVERT,
+    )?;
+    if info(wav)? != (frames, rate) {
         return Err(CONVERT.into());
     }
     Ok(())
@@ -1025,15 +1044,7 @@ pub fn sources(folder: &Path, channel: &str) -> Result<Sources, String> {
         let mp3 = tmp.path().join(format!("{name}.mp3"));
         fetch(&r, &rows, &t.file_id, &t.mp3, &mp3)?;
         let wav = tmp.path().join(format!("{name}.wav"));
-        run(
-            ffmpeg(&mp3)
-                .args(["-c:a", "pcm_s16le", "-fflags", "+bitexact"])
-                .arg(&wav),
-            CONVERT,
-        )?;
-        if info(&wav)? != (t.frames, t.rate) {
-            return Err(CONVERT.into());
-        }
+        decode(&mp3, &wav, t.frames, t.rate)?;
     }
     Ok(Sources {
         folder: tmp.path().to_owned(),
@@ -1371,35 +1382,34 @@ mod tests {
         if !Path::new(FFMPEG).exists() {
             return;
         }
-        let tmp = tempfile::tempdir().unwrap();
-        let wav = tmp.path().join("voice.wav");
-        let mp3 = tmp.path().join("voice.mp3");
-        let mut writer = hound::WavWriter::create(
-            &wav,
-            hound::WavSpec {
-                channels: 1,
-                sample_rate: 48000,
-                bits_per_sample: 16,
-                sample_format: hound::SampleFormat::Int,
-            },
-        )
-        .unwrap();
-        for i in 0..96011 {
-            writer.write_sample(((i % 120) * 120) as i16).unwrap();
+        // 96768 is a whole number of MP3 frames. FFmpeg 9.0 and older decode extra samples for 1 to 46 past it.
+        for frames in [96011, 96768, 96769, 96777, 96814, 96815] {
+            let tmp = tempfile::tempdir().unwrap();
+            let wav = tmp.path().join("voice.wav");
+            let mp3 = tmp.path().join("voice.mp3");
+            let mut writer = hound::WavWriter::create(
+                &wav,
+                hound::WavSpec {
+                    channels: 1,
+                    sample_rate: 48000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for i in 0..frames {
+                writer.write_sample(((i % 120) * 120) as i16).unwrap();
+            }
+            writer.finalize().unwrap();
+            let t = encode(&wav, &mp3).unwrap();
+            assert_eq!(t.frames, frames);
+            assert!(t.mp3.bytes * 10 < t.source.bytes);
+            assert!(validate_mp3(&mp3, frames + 47, 48000).is_err());
+            assert!(validate_mp3(&mp3, frames - 1152, 48000).is_err());
+            let out = tmp.path().join("decoded.wav");
+            decode(&mp3, &out, t.frames, t.rate).unwrap();
+            assert_eq!(info(&out).unwrap(), (frames, 48000));
         }
-        writer.finalize().unwrap();
-        let t = encode(&wav, &mp3).unwrap();
-        assert_eq!(t.frames, 96011);
-        assert!(t.mp3.bytes * 10 < t.source.bytes);
-        let out = tmp.path().join("decoded.wav");
-        run(
-            ffmpeg(&mp3)
-                .args(["-c:a", "pcm_s16le", "-fflags", "+bitexact"])
-                .arg(&out),
-            CONVERT,
-        )
-        .unwrap();
-        assert_eq!(info(&out).unwrap(), (t.frames, t.rate));
     }
 
     #[test]
